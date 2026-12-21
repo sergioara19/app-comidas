@@ -32,10 +32,14 @@ const IGNORE_LINE_PATTERNS = [
   /listonic\.com/i,
   /^enviado desde/i,
   /^compartido desde/i,
-  /^lista de la compra\b/i,
-  /^mi lista\b/i,
+  /^descarga listonic/i,
+  /^lista de la compra\s*:?$/i,
+  /^mi lista(?:\s+de la compra)?\s*:?$/i,
   /^[-_=*•]{3,}$/,
 ];
+
+const BOUGHT_SECTION_RE = /^(?:comprad[oa]s?|en el carrito|tachad[oa]s?|ya comprad[oa]s?|completad[oa]s?|bought|checked|in cart|purchased)\s*:?$/i;
+const PENDING_SECTION_RE = /^(?:por comprar|pendientes?|falta|faltantes?|para comprar|to buy|needed)\s*:?$/i;
 
 function inferLocationFromText(text, fallback = 'nevera') {
   const clean = stripAccents(text).toLowerCase();
@@ -47,10 +51,9 @@ function inferLocationFromText(text, fallback = 'nevera') {
 
 function detectCategoryHeader(line) {
   const clean = stripAccents(line).toLowerCase().trim();
-  // Cabeceras típicas de Listonic: "Frutas y verduras:", "--- Lácteos ---", "CONGELADOS"
   const isHeadingShape =
     line.endsWith(':') ||
-    (/^[-–—*#]+\s*.+\s*[-–—*#]+$/.test(line)) ||
+    /^[-–—*#]+\s*.+\s*[-–—*#]+$/.test(line) ||
     (line === line.toUpperCase() && line.length >= 4 && line.length <= 32 && !/\d/.test(line));
 
   if (!isHeadingShape) return null;
@@ -62,20 +65,20 @@ function detectCategoryHeader(line) {
 }
 
 function splitNameAndQuantity(rawText) {
-  let text = rawText.trim();
+  const text = rawText.trim();
 
   // 1. Paréntesis final: "Caldo de pollo (1 L)"
   const parenMatch = text.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
   if (parenMatch) {
     const parsed = parseQuantityText(parenMatch[2]);
-    return { name: parenMatch[1].trim(), qty: parsed.num || 1, unit: parsed.unit || 'uds' };
+    return { name: parenMatch[1].trim(), qty: parsed.num || 1, unit: parsed.unit || 'uds', hasExplicitQty: true };
   }
 
   // 2. Separador explícito " - ", ", ", ": " seguido de número: "Leche - 2 L", "Huevos, 12 uds"
   const sepMatch = text.match(/^(.+?)\s*(?:-|,|:|x)\s*(\d+(?:[.,]\d+)?\s*[a-zA-ZáéíóúñÁÉÍÓÚÑ.]*)\s*$/i);
   if (sepMatch) {
     const parsed = parseQuantityText(sepMatch[2]);
-    return { name: sepMatch[1].trim(), qty: parsed.num || 1, unit: parsed.unit || 'uds' };
+    return { name: sepMatch[1].trim(), qty: parsed.num || 1, unit: parsed.unit || 'uds', hasExplicitQty: true };
   }
 
   // 3. Cantidad al principio: "2 L Leche", "500 g Pechuga de pollo", "4x Yogures", "3 manzanas"
@@ -85,13 +88,13 @@ function splitNameAndQuantity(rawText) {
   if (leadUnitMatch) {
     const num = parseFloat(leadUnitMatch[1].replace(',', '.'));
     const unit = leadUnitMatch[2].toLowerCase() === 'x' ? 'uds' : leadUnitMatch[2];
-    return { name: leadUnitMatch[3].trim(), qty: Number.isFinite(num) ? num : 1, unit };
+    return { name: leadUnitMatch[3].trim(), qty: Number.isFinite(num) ? num : 1, unit, hasExplicitQty: true };
   }
 
   const leadNumMatch = text.match(/^(\d+(?:[.,]\d+)?)\s+([a-zA-ZáéíóúñÁÉÍÓÚÑ].+)$/);
   if (leadNumMatch) {
     const num = parseFloat(leadNumMatch[1].replace(',', '.'));
-    return { name: leadNumMatch[2].trim(), qty: Number.isFinite(num) ? num : 1, unit: 'uds' };
+    return { name: leadNumMatch[2].trim(), qty: Number.isFinite(num) ? num : 1, unit: 'uds', hasExplicitQty: true };
   }
 
   // 4. Cantidad al final sin separador: "Tomates 500 g", "Leche 2 L"
@@ -100,10 +103,15 @@ function splitNameAndQuantity(rawText) {
   );
   if (trailUnitMatch) {
     const num = parseFloat(trailUnitMatch[2].replace(',', '.'));
-    return { name: trailUnitMatch[1].trim(), qty: Number.isFinite(num) ? num : 1, unit: trailUnitMatch[3] };
+    return {
+      name: trailUnitMatch[1].trim(),
+      qty: Number.isFinite(num) ? num : 1,
+      unit: trailUnitMatch[3],
+      hasExplicitQty: true,
+    };
   }
 
-  return { name: text, qty: 1, unit: 'ud' };
+  return { name: text, qty: 1, unit: 'ud', hasExplicitQty: false };
 }
 
 function capitalizeFirst(str = '') {
@@ -112,8 +120,9 @@ function capitalizeFirst(str = '') {
 }
 
 /**
- * Analiza texto pegado o compartido desde Listonic y devuelve artículos listos
- * para revisar y guardar en stock + historial semanal.
+ * Analiza texto pegado o compartido desde Listonic distinguiendo entre:
+ *  - Artículos NO marcados (pendientes por comprar): isBought = false
+ *  - Artículos marcados / tachados / en sección "Comprados:": isBought = true
  */
 export function parseListonicText(rawText = '', inventory = []) {
   const lines = String(rawText || '')
@@ -122,10 +131,26 @@ export function parseListonicText(rawText = '', inventory = []) {
     .filter(Boolean);
 
   let activeCategoryLocation = null;
+  let inBoughtSection = false;
+  let hasExplicitMarks = false;
+  let onlyLinkShared = false;
+
+  const nonEmptyUrls = lines.filter((l) => /^https?:\/\//i.test(l) || /listonic\.com/i.test(l));
   const rawItems = [];
-  let hasExplicitBoughtMarkers = false;
 
   lines.forEach((originalLine) => {
+    const cleanNoAccents = stripAccents(originalLine).replace(/^[-–—*#]+\s*|\s*[-–—*#]+$/g, '').trim();
+
+    if (BOUGHT_SECTION_RE.test(cleanNoAccents)) {
+      inBoughtSection = true;
+      hasExplicitMarks = true;
+      return;
+    }
+    if (PENDING_SECTION_RE.test(cleanNoAccents)) {
+      inBoughtSection = false;
+      return;
+    }
+
     if (IGNORE_LINE_PATTERNS.some((re) => re.test(originalLine))) return;
 
     const catLoc = detectCategoryHeader(originalLine);
@@ -135,26 +160,35 @@ export function parseListonicText(rawText = '', inventory = []) {
     }
 
     let line = originalLine;
-    let markedBought = null; // true | false | null
+    let isBought = inBoughtSection;
 
-    // Detectar marcas de comprado / pendiente típicas de Listonic y notas
-    if (/^(\[x\]|✓|✔|☑|✅)/i.test(line)) {
-      markedBought = true;
-      hasExplicitBoughtMarkers = true;
-      line = line.replace(/^(\[x\]|✓|✔|☑|✅)\s*/i, '');
-    } else if (/^(\[\s*\]|☐|○|⬜)/.test(line)) {
-      markedBought = false;
-      line = line.replace(/^(\[\s*\]|☐|○|⬜)\s*/, '');
+    // Detectar marcas explícitas de comprado / tachado vs sin marcar
+    if (/^(\[x\]|✓|✔|☑|✅|✗|✘)/i.test(line) || /^~~.+~~$/.test(line) || /^~.+~$/.test(line)) {
+      isBought = true;
+      hasExplicitMarks = true;
+      line = line
+        .replace(/^(\[x\]|✓|✔|☑|✅|✗|✘)\s*/i, '')
+        .replace(/^~+|~+$/g, '');
+    } else if (/^(\[\s*\]|☐|○|⬜|⭕)/.test(line)) {
+      isBought = false;
+      hasExplicitMarks = true;
+      line = line.replace(/^(\[\s*\]|☐|○|⬜|⭕)\s*/, '');
     } else {
-      // Quitar viñetas o numeración simple ("- ", "• ", "* ", "1. ")
       line = line.replace(/^(?:[-•*·]|\d+[.)])\s+/, '');
     }
 
-    // Quitar emojis decorativos iniciales si los hubiera
+    // Detectar sufijo "(comprado)" / "✓" al final
+    if (/\s*(?:✓|✔|✅|\(comprad[oa]\))$/i.test(line)) {
+      isBought = true;
+      hasExplicitMarks = true;
+      line = line.replace(/\s*(?:✓|✔|✅|\(comprad[oa]\))$/i, '');
+    }
+
+    // Quitar emojis decorativos iniciales
     line = line.replace(/^[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]\s*/u, '').trim();
     if (!line || line.length < 2) return;
 
-    const { name, qty, unit } = splitNameAndQuantity(line);
+    const { name, qty, unit, hasExplicitQty } = splitNameAndQuantity(line);
     const cleanName = capitalizeFirst(name);
     if (!cleanName || cleanName.length < 2) return;
 
@@ -164,42 +198,56 @@ export function parseListonicText(rawText = '', inventory = []) {
       : activeCategoryLocation || inferLocationFromText(cleanName, 'nevera');
 
     rawItems.push({
+      tempId: `li_${rawItems.length}`,
       name: existingStock ? existingStock.name : cleanName,
       rawName: cleanName,
       qty: Math.max(0.1, Number(qty) || 1),
-      unit: unit || (existingStock ? existingStock.unit : 'ud'),
+      unit: hasExplicitQty ? unit : existingStock ? existingStock.unit : 'ud',
       location,
       existingStockId: existingStock ? existingStock.id : null,
       existingQtyLabel: existingStock ? `${existingStock.qty} ${existingStock.unit}` : null,
-      markedBought,
+      isBought,
+      selected: !isBought, // Por defecto seleccionamos los NO marcados (los que faltan por comprar)
     });
   });
 
-  // Si la lista mezcla marcados [x] y sin marcar [ ], preseleccionamos los marcados como comprados.
-  // Si es una lista plana sin marcas, preseleccionamos todos.
-  const items = rawItems.map((item, idx) => ({
-    ...item,
-    tempId: `li_${idx}`,
-    selected: hasExplicitBoughtMarkers ? item.markedBought === true : true,
-  }));
+  if (rawItems.length === 0 && nonEmptyUrls.length > 0) {
+    onlyLinkShared = true;
+  }
 
   return {
-    items,
-    hasExplicitBoughtMarkers,
+    items: rawItems,
+    hasExplicitMarks,
+    pendingCount: rawItems.filter((i) => !i.isBought).length,
+    boughtCount: rawItems.filter((i) => i.isBought).length,
+    onlyLinkShared,
   };
 }
 
-export const LISTONIC_SAMPLE_TEXT = `Frutas y verduras:
-- Brócoli (1 ud)
-- Lechuga (1 bolsa)
-- Aguacate (2 uds)
-- Manzanas (6 uds)
+/**
+ * Aplica la selección inteligente según el destino elegido:
+ * - 'shopping': selecciona SOLO los NO marcados (los que hay que comprar)
+ * - 'stock': selecciona los marcados como comprados (o todos si no había marcas)
+ */
+export function applySelectionForTarget(items = [], targetMode = 'shopping', hasExplicitMarks = false) {
+  return items.map((item) => {
+    if (targetMode === 'shopping') {
+      return { ...item, selected: !item.isBought };
+    }
+    return { ...item, selected: hasExplicitMarks ? item.isBought : true };
+  });
+}
 
-Carnes y congelados:
-- Pechuga de pollo (500 g)
-- Lomos de merluza (4 uds)
+export const LISTONIC_SAMPLE_TEXT = `Frutas y verduras:
+[ ] Brócoli (1 ud)
+[ ] Lechuga (1 bolsa)
+[ ] Aguacate (2 uds)
+[x] Manzanas (6 uds)
 
 Despensa:
-- Caldo de pollo (2 L)
-- Tomate frito (2 botes)
-- Leche (2 L)`;
+[ ] Caldo de pollo (2 L)
+[ ] Tomate frito (2 botes)
+[x] Leche (2 L)
+
+Comprados:
+- Pechuga de pollo (500 g)`;

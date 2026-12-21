@@ -188,13 +188,17 @@ function setupGlobalEvents() {
   store.subscribe(() => renderApp(false));
 }
 
+let hasIncomingShare = false;
+
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   const hadController = Boolean(navigator.serviceWorker.controller);
   let refreshing = false;
 
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (hadController && !refreshing) {
+    const sheetOpen = !document.getElementById('sheet-backdrop')?.hidden;
+    // Nunca recargar encima de una lista recibida desde Listonic ni con una hoja abierta
+    if (hadController && !refreshing && !hasIncomingShare && !sheetOpen) {
       refreshing = true;
       window.location.reload();
     }
@@ -224,14 +228,15 @@ function handleIncomingShareTarget() {
   const params = new URLSearchParams(window.location.search);
   const sharedText = (params.get('share_text') || '').trim();
   const sharedTitle = (params.get('share_title') || '').trim();
-  const combined = [sharedText, !sharedText ? sharedTitle : ''].filter(Boolean).join('\n').trim();
+  const sharedUrl = (params.get('share_url') || '').trim();
+  const combined = sharedText || sharedUrl || sharedTitle;
   if (!combined) return;
 
-  // Limpiar los parámetros de la URL para que al recargar no vuelva a abrirse el diálogo
+  hasIncomingShare = true;
   history.replaceState(null, '', `${window.location.pathname}#compra`);
   uiState.activeTab = 'compra';
   renderApp(true);
-  openListonicImportSheet(store, combined);
+  openListonicImportSheet(store, combined, { defaultTarget: 'shopping' });
 }
 
 setupGlobalEvents();

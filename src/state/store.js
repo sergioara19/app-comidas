@@ -566,6 +566,49 @@ class AppStore {
     return boughtLog.length;
   }
 
+  /**
+   * Añade productos pendientes (NO marcados en Listonic) directamente a la Lista de la Compra.
+   */
+  importPendingToShoppingList(items = []) {
+    const valid = items.filter((i) => i && String(i.name || '').trim());
+    if (!valid.length) return 0;
+
+    let added = 0;
+    valid.forEach((item) => {
+      const name = String(item.name).trim();
+      const norm = normalizeName(name);
+      if (!norm) return;
+
+      const qtyText = item.qty ? `${item.qty} ${item.unit || 'ud'}`.trim() : '1 ud';
+      const loc = item.location || 'nevera';
+
+      // Si estaba oculto o marcado en los predictivos, lo volvemos a activar como pendiente
+      delete this.state.shoppingDismissedAuto[norm];
+      delete this.state.shoppingCheckedAuto[norm];
+
+      const existsManual = this.state.shoppingManualItems.find(
+        (m) => normalizeName(m.name) === norm
+      );
+      if (existsManual) {
+        existsManual.checked = false;
+        existsManual.qty = qtyText;
+        existsManual.location = loc;
+      } else {
+        this.state.shoppingManualItems.unshift({
+          id: createId('shop'),
+          name,
+          qty: qtyText,
+          checked: false,
+          location: loc,
+        });
+      }
+      added += 1;
+    });
+
+    if (added > 0) this._emit();
+    return added;
+  }
+
   _upsertStockPurchase(name, addAmt, unitVal, location) {
     const existing = findBestStockMatch(name, this.state.inventory);
     if (existing) {

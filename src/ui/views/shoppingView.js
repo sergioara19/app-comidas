@@ -1,5 +1,9 @@
 import { DAYS, LOCATIONS } from '../../domain/constants.js';
-import { LISTONIC_SAMPLE_TEXT, parseListonicText } from '../../domain/listonicImporter.js';
+import {
+  LISTONIC_SAMPLE_TEXT,
+  applySelectionForTarget,
+  parseListonicText,
+} from '../../domain/listonicImporter.js';
 import { formatQuantity, normalizeName } from '../../domain/normalizer.js';
 import {
   buildListonicText,
@@ -159,7 +163,7 @@ export function renderShoppingView(container, { store, uiState }) {
       </div>
 
       <button type="button" class="btn btn--soft-brand btn--sm btn--block" data-action="open-import-listonic" style="background:rgba(255,255,255,0.92);">
-        📥 Importar compra hecha en Listonic (sumar a stock)
+        📥 Importar desde Listonic (a Compra o a Stock)
       </button>
 
       ${
@@ -489,18 +493,28 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
 }
 
 /**
- * Hoja inferior para importar una lista comprada en Listonic (pegada o recibida por Share Target)
- * y guardar automáticamente en Nevera / Congelador / Despensa + Historial semanal.
+ * Hoja inferior para importar una lista de Listonic (pegada o recibida por Share Target):
+ * - Modo 'shopping' (por defecto): selecciona SOLO los productos NO marcados y los añade a Compra.
+ * - Modo 'stock': selecciona los productos marcados/comprados y los guarda en Stock e Historial.
  */
-export function openListonicImportSheet(store, initialText = '') {
+export function openListonicImportSheet(store, initialText = '', { defaultTarget = 'shopping' } = {}) {
+  let targetMode = defaultTarget === 'stock' ? 'stock' : 'shopping';
+  let parsedMeta = { hasExplicitMarks: false, pendingCount: 0, boughtCount: 0, onlyLinkShared: false };
   let draftItems = [];
 
   openSheet({
-    title: '📥 Importar compra de Listonic',
+    title: '📥 Importar desde Listonic',
     contentHtml: `
-      <p class="helper-note" style="margin:0;">
-        En <strong>Listonic</strong>, toca <em>Compartir lista</em> → elige <strong>MesaViva</strong> (en Android instalada) o copia el texto y pégalo aquí. Clasificamos cada producto automáticamente en Nevera, Congelador o Despensa y lo guardamos en tu historial semanal.
-      </p>
+      <div class="segmented" role="tablist" aria-label="Destino de importación">
+        <button type="button" class="segmented__btn ${targetMode === 'shopping' ? 'is-active' : ''}" data-li-target="shopping">
+          🛒 Añadir a Compra
+        </button>
+        <button type="button" class="segmented__btn ${targetMode === 'stock' ? 'is-active' : ''}" data-li-target="stock">
+          🧊 Guardar en Stock
+        </button>
+      </div>
+
+      <p id="listonic-mode-help" class="helper-note" style="margin:0;"></p>
 
       <div class="btn-row">
         <button type="button" id="btn-paste-listonic" class="btn btn--xs btn--soft-ok">📋 Pegar portapapeles</button>
@@ -508,48 +522,92 @@ export function openListonicImportSheet(store, initialText = '') {
       </div>
 
       <div class="field">
-        <label for="listonic-import-text">Lista copiada de Listonic</label>
-        <textarea id="listonic-import-text" class="textarea" placeholder="Pega aquí tu lista de Listonic (1 producto por línea, con o sin categorías/cantidades)...">${escapeHtml(initialText)}</textarea>
+        <label for="listonic-import-text">Texto recibido / copiado de Listonic</label>
+        <textarea id="listonic-import-text" class="textarea" placeholder="Pega aquí tu lista de Listonic (1 producto por línea). Los marcados con [x] o ✓ se omiten al importar a Compra...">${escapeHtml(initialText)}</textarea>
       </div>
 
       <div id="listonic-review-wrap" style="display:flex; flex-direction:column; gap:8px;"></div>
 
-      <label style="display:flex; align-items:center; gap:9px; font-size:13px; font-weight:650; cursor:pointer;">
+      <label id="listonic-update-stock-row" style="display:${targetMode === 'stock' ? 'flex' : 'none'}; align-items:center; gap:9px; font-size:13px; font-weight:650; cursor:pointer;">
         <input id="chk-listonic-update-stock" type="checkbox" checked style="width:18px; height:18px; accent-color:var(--ok);" />
         Sumar cantidades y poner como Disponible en stock
       </label>
 
-      <button type="button" id="btn-save-listonic-import" class="btn btn--ok btn--block" disabled>
-        ✅ Guardar compra en stock e historial
+      <button type="button" id="btn-save-listonic-import" class="btn btn--primary btn--block" disabled>
+        🛒 Añadir a mi Lista de la Compra
       </button>
     `,
     onMount: (body, close) => {
       const textarea = body.querySelector('#listonic-import-text');
       const reviewWrap = body.querySelector('#listonic-review-wrap');
       const saveBtn = body.querySelector('#btn-save-listonic-import');
+      const updateStockRow = body.querySelector('#listonic-update-stock-row');
       const updateStockChk = body.querySelector('#chk-listonic-update-stock');
+      const modeHelpEl = body.querySelector('#listonic-mode-help');
       const pasteBtn = body.querySelector('#btn-paste-listonic');
       const sampleBtn = body.querySelector('#btn-sample-listonic');
 
       const locOrder = LOCATIONS.map((l) => l.id);
 
+      const updateModeUi = () => {
+        body.querySelectorAll('[data-li-target]').forEach((b) => {
+          b.classList.toggle('is-active', b.dataset.liTarget === targetMode);
+        });
+        updateStockRow.style.display = targetMode === 'stock' ? 'flex' : 'none';
+        if (targetMode === 'shopping') {
+          modeHelpEl.innerHTML =
+            '<strong>Modo Lista de la Compra:</strong> se marcan automáticamente <strong>solo los productos NO tachados</strong> (los que te faltan por comprar) para añadirlos a <em>Compra</em>.';
+          saveBtn.classList.remove('btn--ok');
+          saveBtn.classList.add('btn--primary');
+        } else {
+          modeHelpEl.innerHTML =
+            '<strong>Modo Guardar en Stock:</strong> guarda los productos ya comprados en <em>Nevera / Congelador / Despensa</em> y los registra en tu historial semanal.';
+          saveBtn.classList.remove('btn--primary');
+          saveBtn.classList.add('btn--ok');
+        }
+      };
+
       const renderReview = () => {
         const selectedCount = draftItems.filter((i) => i.selected).length;
         saveBtn.disabled = selectedCount === 0;
-        saveBtn.textContent =
-          selectedCount > 0
-            ? `✅ Guardar ${selectedCount} producto${selectedCount > 1 ? 's' : ''} en stock e historial`
-            : '✅ Guardar compra en stock e historial';
+        if (targetMode === 'shopping') {
+          saveBtn.textContent =
+            selectedCount > 0
+              ? `🛒 Añadir ${selectedCount} producto${selectedCount > 1 ? 's' : ''} a Compra`
+              : '🛒 Añadir a mi Lista de la Compra';
+        } else {
+          saveBtn.textContent =
+            selectedCount > 0
+              ? `✅ Guardar ${selectedCount} producto${selectedCount > 1 ? 's' : ''} en stock e historial`
+              : '✅ Guardar compra en stock e historial';
+        }
 
-        if (!draftItems.length) {
-          reviewWrap.innerHTML =
-            '<div class="card card--soft" style="font-size:12.5px; color:var(--text-secondary);">Pega tu lista arriba para revisar los productos detectados antes de guardar.</div>';
+        if (parsedMeta.onlyLinkShared) {
+          reviewWrap.innerHTML = `
+            <div class="card" style="background:var(--warn-soft); border-color:var(--warn-border); font-size:12.5px; color:#78350f; line-height:1.45;">
+              <strong>⚠️ Listonic ha compartido un enlace en lugar del texto de los productos.</strong><br/>
+              Por seguridad de Listonic, una web externa no puede leer un enlace privado. En Listonic pulsa <strong>Compartir → Enviar como texto</strong> (o copia los productos) y vuelve a enviarlo aquí.
+            </div>
+          `;
           return;
         }
 
+        if (!draftItems.length) {
+          reviewWrap.innerHTML =
+            '<div class="card card--soft" style="font-size:12.5px; color:var(--text-secondary);">Pega o comparte tu lista arriba para revisar los productos antes de guardar.</div>';
+          return;
+        }
+
+        const summaryNote =
+          targetMode === 'shopping' && parsedMeta.boughtCount > 0
+            ? `✓ ${parsedMeta.pendingCount} por comprar (${parsedMeta.boughtCount} ya marcados omitidos)`
+            : targetMode === 'stock' && parsedMeta.hasExplicitMarks
+            ? `✓ ${parsedMeta.boughtCount} marcados como comprados (${parsedMeta.pendingCount} pendientes sin marcar)`
+            : `✓ ${draftItems.length} productos detectados`;
+
         reviewWrap.innerHTML = `
-          <div style="display:flex; align-items:center; justify-content:space-between; font-size:12.5px; font-weight:700; color:var(--ok);">
-            <span>✓ ${draftItems.length} productos detectados (toca la ubicación para cambiarla)</span>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:12.5px; font-weight:700; color:var(--ok);">
+            <span>${escapeHtml(summaryNote)}</span>
             <button type="button" class="btn btn--xs btn--soft" data-li-action="toggle-all">
               ${selectedCount === draftItems.length ? 'Desmarcar' : 'Marcar todos'}
             </button>
@@ -557,23 +615,27 @@ export function openListonicImportSheet(store, initialText = '') {
           ${draftItems
             .map(
               (item, idx) => `
-            <div class="stock-row" style="padding:9px 10px; ${item.selected ? '' : 'opacity:0.55;'}">
+            <div class="stock-row" style="padding:9px 10px; ${item.selected ? '' : 'opacity:0.5;'}">
               <input type="checkbox" data-li-check="${idx}" ${item.selected ? 'checked' : ''} style="width:19px; height:19px; accent-color:var(--ok); flex-shrink:0;" />
               <div class="stock-row__info">
-                <div class="stock-row__name" style="font-size:13.5px;">${escapeHtml(item.name)}</div>
+                <div class="stock-row__name" style="font-size:13.5px; ${item.isBought && targetMode === 'shopping' ? 'text-decoration:line-through;' : ''}">
+                  ${escapeHtml(item.name)}
+                </div>
                 <div class="stock-row__sub">
+                  ${
+                    item.isBought
+                      ? '<span class="chip chip--ok" style="font-size:10.5px; padding:1px 7px;">✓ Ya marcado</span>'
+                      : '<span class="chip chip--brand" style="font-size:10.5px; padding:1px 7px;">Pendiente</span>'
+                  }
                   <button
                     type="button"
-                    class="chip ${item.location === 'congelador' ? 'chip--ice' : item.location === 'despensa' ? 'chip--warn' : 'chip--ok'}"
+                    class="chip ${item.location === 'congelador' ? 'chip--ice' : item.location === 'despensa' ? 'chip--warn' : ''}"
                     data-li-action="cycle-loc"
                     data-idx="${idx}"
-                    style="font-size:11px; padding:2px 8px;"
+                    style="font-size:10.5px; padding:1px 7px;"
                   >
                     ${LOC_ICON[item.location]} ${LOC_LABEL[item.location]}
                   </button>
-                  <span style="font-size:11px; color:var(--text-muted);">
-                    ${item.existingStockId ? `En stock: ${escapeHtml(item.existingQtyLabel)}` : 'Producto nuevo'}
-                  </span>
                 </div>
               </div>
               <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
@@ -584,9 +646,9 @@ export function openListonicImportSheet(store, initialText = '') {
                   class="input"
                   data-li-qty="${idx}"
                   value="${item.qty}"
-                  style="width:58px; min-height:34px; padding:4px 6px; text-align:center; font-size:13px;"
+                  style="width:56px; min-height:34px; padding:4px 6px; text-align:center; font-size:13px;"
                 />
-                <span style="font-size:11.5px; color:var(--text-secondary); min-width:28px;">${escapeHtml(item.unit)}</span>
+                <span style="font-size:11.5px; color:var(--text-secondary); min-width:26px;">${escapeHtml(item.unit)}</span>
               </div>
             </div>
           `
@@ -597,9 +659,24 @@ export function openListonicImportSheet(store, initialText = '') {
 
       const parseFromTextarea = () => {
         const res = parseListonicText(textarea.value, store.getState().inventory);
-        draftItems = res.items;
+        parsedMeta = {
+          hasExplicitMarks: res.hasExplicitMarks,
+          pendingCount: res.pendingCount,
+          boughtCount: res.boughtCount,
+          onlyLinkShared: res.onlyLinkShared,
+        };
+        draftItems = applySelectionForTarget(res.items, targetMode, res.hasExplicitMarks);
         renderReview();
       };
+
+      body.querySelectorAll('[data-li-target]').forEach((tabBtn) => {
+        tabBtn.addEventListener('click', () => {
+          targetMode = tabBtn.dataset.liTarget;
+          updateModeUi();
+          draftItems = applySelectionForTarget(draftItems, targetMode, parsedMeta.hasExplicitMarks);
+          renderReview();
+        });
+      });
 
       textarea.addEventListener('input', parseFromTextarea);
 
@@ -669,18 +746,30 @@ export function openListonicImportSheet(store, initialText = '') {
       saveBtn.addEventListener('click', () => {
         const chosen = draftItems.filter((i) => i.selected);
         if (!chosen.length) return;
-        const saved = store.importPurchaseFromListonic(chosen, {
-          updateInventory: updateStockChk.checked,
-          clearFromShopping: true,
-        });
-        close();
-        showToast(
-          `¡Compra guardada! ${saved} producto${saved > 1 ? 's' : ''} añadidos a stock e historial`,
-          'ok',
-          3400
-        );
+
+        if (targetMode === 'shopping') {
+          const added = store.importPendingToShoppingList(chosen);
+          close();
+          showToast(
+            `${added} producto${added > 1 ? 's' : ''} pendiente${added > 1 ? 's' : ''} añadido${added > 1 ? 's' : ''} a Compra`,
+            'ok',
+            3200
+          );
+        } else {
+          const saved = store.importPurchaseFromListonic(chosen, {
+            updateInventory: updateStockChk.checked,
+            clearFromShopping: true,
+          });
+          close();
+          showToast(
+            `¡Compra guardada! ${saved} producto${saved > 1 ? 's' : ''} añadidos a stock e historial`,
+            'ok',
+            3400
+          );
+        }
       });
 
+      updateModeUi();
       if (initialText.trim()) {
         parseFromTextarea();
       } else {
