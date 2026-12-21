@@ -1,7 +1,7 @@
 /* ==========================================================================
-   MesaViva · Service Worker (Offline-First PWA)
+   MesaViva · Service Worker (Offline-First con revalidación sin caché HTTP obsoleta)
    ========================================================================== */
-const CACHE_NAME = 'mesaviva-pwa-v4';
+const CACHE_NAME = 'mesaviva-pwa-v5';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -12,10 +12,10 @@ const APP_SHELL_ASSETS = [
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
-  './src/styles/tokens.css',
-  './src/styles/base.css',
-  './src/styles/components.css',
-  './src/main.js',
+  './src/styles/tokens.css?v=5',
+  './src/styles/base.css?v=5',
+  './src/styles/components.css?v=5',
+  './src/main.js?v=5',
   './src/data/seedData.js',
   './src/state/store.js',
   './src/domain/constants.js',
@@ -40,7 +40,16 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL_ASSETS))
+      .then((cache) =>
+        Promise.all(
+          APP_SHELL_ASSETS.map((url) =>
+            fetch(new Request(url, { cache: 'reload' })).then((res) => {
+              if (res && res.ok) return cache.put(url, res);
+              return undefined;
+            })
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -63,10 +72,10 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first con respaldo inmediato en caché: siempre recibe actualizaciones al estar online
-  // y funciona 100% offline desde caché cuando no hay red.
+  // Network-first con cache:'no-cache' (revalida ETag contra GitHub Pages y evita mezclar
+  // HTML nuevo con CSS/JS antiguos del cache HTTP de 10 min) + respaldo offline en Cache API.
   event.respondWith(
-    fetch(request)
+    fetch(request, { cache: 'no-cache' })
       .then((response) => {
         if (response && response.ok) {
           const copy = response.clone();
