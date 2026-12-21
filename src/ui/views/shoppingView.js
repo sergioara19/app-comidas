@@ -6,6 +6,7 @@ import {
 } from '../../domain/listonicImporter.js';
 import { formatQuantity, normalizeName } from '../../domain/normalizer.js';
 import {
+  buildListonicAssistantText,
   buildListonicText,
   computePredictiveShoppingList,
   copyToClipboard,
@@ -71,6 +72,7 @@ export function renderShoppingView(container, { store, uiState }) {
     autoItems.filter((i) => i.checked).length + manualItems.filter((i) => i.checked).length;
 
   const listonicText = buildListonicText(autoItems, manualItems, includeQty);
+  const listonicAssistantText = buildListonicAssistantText(autoItems, manualItems, includeQty);
 
   container.innerHTML = `
     <!-- Configuración de días de supermercado -->
@@ -153,13 +155,24 @@ export function renderShoppingView(container, { store, uiState }) {
         </label>
       </div>
 
+      <button type="button" class="btn btn--ok btn--sm btn--block" data-action="copy-listonic-assistant" ${totalPending === 0 ? 'disabled' : ''}>
+        🤖 Copiar para Asistente de Listonic (separados 1 a 1)
+      </button>
+
       <div class="btn-row">
-        <button type="button" class="btn btn--ok btn--sm" data-action="share-listonic" ${totalPending === 0 ? 'disabled' : ''}>
-          📤 Enviar a Listonic
-        </button>
         <button type="button" class="btn btn--soft-ok btn--sm" data-action="copy-listonic" ${totalPending === 0 ? 'disabled' : ''}>
-          📋 Copiar texto
+          📋 Copiar 1 por línea
         </button>
+        <button type="button" class="btn btn--soft-ok btn--sm" data-action="share-listonic" ${totalPending === 0 ? 'disabled' : ''}>
+          📤 Compartir
+        </button>
+      </div>
+
+      <div class="helper-note" style="background:rgba(255,255,255,0.78); font-size:11.5px; color:#224c3a; padding:8px 10px;">
+        <strong>💡 Para que Listonic los añada como productos independientes:</strong><br/>
+        • <strong>En la app móvil:</strong> pulsa <em>Copiar para Asistente</em> → abre Listonic → toca <strong>Asistente</strong> (barra inferior) → <strong>Pegar y enviar</strong> → <em>Añadir productos</em>.<br/>
+        • <strong>O vía web (sincroniza con tu app):</strong> copia <em>1 por línea</em> y pega en <a href="https://app.listonic.com" target="_blank" rel="noopener noreferrer" style="color:var(--ok); font-weight:700;">app.listonic.com ↗</a>.<br/>
+        <span style="opacity:0.85;">(El botón "Compartir" directo en Android suele juntar todo en un solo artículo por limitación de Listonic).</span>
       </div>
 
       <button type="button" class="btn btn--soft-brand btn--sm btn--block" data-action="open-import-listonic" style="background:rgba(255,255,255,0.92);">
@@ -385,10 +398,10 @@ export function renderShoppingView(container, { store, uiState }) {
     </section>
   `;
 
-  bindShoppingEvents(container, { store, uiState, autoItems, listonicText, activeCycle });
+  bindShoppingEvents(container, { store, uiState, autoItems, listonicText, listonicAssistantText, activeCycle });
 }
 
-function bindShoppingEvents(container, { store, uiState, autoItems, listonicText, activeCycle }) {
+function bindShoppingEvents(container, { store, uiState, autoItems, listonicText, listonicAssistantText, activeCycle }) {
   const qtyToggle = container.querySelector('#chk-listonic-qty');
   if (qtyToggle) {
     qtyToggle.addEventListener('change', (e) => {
@@ -456,10 +469,20 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
       return;
     }
 
+    if (action === 'copy-listonic-assistant') {
+      try {
+        await copyToClipboard(listonicAssistantText);
+        showToast('Copiado: abre Listonic → Asistente → Pegar y enviar', 'ok', 3800);
+      } catch {
+        showToast('No se pudo acceder al portapapeles', 'warn');
+      }
+      return;
+    }
+
     if (action === 'copy-listonic') {
       try {
         await copyToClipboard(listonicText);
-        showToast('Copiado en formato limpio para pegar en Listonic', 'ok');
+        showToast('Copiado (1 por línea). Ideal para app.listonic.com o notas', 'ok', 3400);
       } catch {
         showToast('No se pudo acceder al portapapeles', 'warn');
       }

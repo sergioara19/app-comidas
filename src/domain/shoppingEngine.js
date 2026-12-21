@@ -253,6 +253,20 @@ export function buildListonicText(autoItems = [], manualItems = [], includeQuant
   return lines.join('\n');
 }
 
+/**
+ * Formato listo para pegar directamente en el "Asistente" de la app Listonic
+ * y que separe cada producto como un artículo independiente.
+ */
+export function buildListonicAssistantText(autoItems = [], manualItems = [], includeQuantities = true) {
+  const raw = buildListonicText(autoItems, manualItems, includeQuantities);
+  if (!raw) return '';
+  const bullets = raw
+    .split('\n')
+    .map((line) => `- ${line}`)
+    .join('\n');
+  return `Añade estos productos por separado a mi lista de la compra:\n${bullets}`;
+}
+
 export async function copyToClipboard(text) {
   if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
     await navigator.clipboard.writeText(text);
