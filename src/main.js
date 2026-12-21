@@ -2,6 +2,7 @@ import { getTodayDayId } from './domain/constants.js';
 import { checkScheduledDefrostAlert, getTomorrowDefrostPlan } from './domain/defrostEngine.js';
 import { computePredictiveShoppingList } from './domain/shoppingEngine.js';
 import { store } from './state/store.js';
+import { renderFreezerView } from './ui/views/freezerView.js';
 import { renderFridgeView } from './ui/views/fridgeView.js';
 import { renderMenuView } from './ui/views/menuView.js';
 import { renderRecipesView } from './ui/views/recipesView.js';
@@ -10,8 +11,9 @@ import { renderShoppingView } from './ui/views/shoppingView.js';
 import { showToast } from './ui/uiHelpers.js';
 
 const TAB_META = {
-  menu: { title: 'Menú semanal', subtitle: 'Comidas, cenas y descongelación' },
-  nevera: { title: 'Mi inventario', subtitle: 'Nevera, congelador y despensa' },
+  menu: { title: 'Menú semanal', subtitle: 'Comidas (1º, 2º y Postre) y cenas' },
+  nevera: { title: 'Nevera y despensa', subtitle: 'Control de frescos y básicos' },
+  congelador: { title: 'Congelador', subtitle: 'Stock congelado y descongelación' },
   compra: { title: 'Compra inteligente', subtitle: 'Predictiva y lista para Listonic' },
   recetas: { title: 'Recetas e ideas', subtitle: 'Varía platos o cocina con lo que hay' },
 };
@@ -27,6 +29,8 @@ const uiState = {
   fridgeLocation: 'nevera',
   fridgeStatusFilter: 'todos',
   fridgeSearch: '',
+  freezerStatusFilter: 'todos',
+  freezerSearch: '',
   selectedShopCycleDayId: null,
   recipesMode: 'vary',
   recipesOnlyFridge: false,
@@ -59,7 +63,6 @@ function updateHeaderAndBadges() {
   if (titleEl) titleEl.textContent = meta.title;
   if (subtitleEl) subtitleEl.textContent = meta.subtitle;
 
-  // Estado activo de la barra inferior
   document.querySelectorAll('.nav-item').forEach((btn) => {
     const isCurrent = btn.dataset.tab === uiState.activeTab;
     btn.classList.toggle('is-active', isCurrent);
@@ -72,15 +75,24 @@ function updateHeaderAndBadges() {
   const defrostDot = document.getElementById('badge-menu-defrost');
   if (defrostDot) defrostDot.hidden = defrostPlan.pendingCount === 0;
 
-  // Badge 2: Productos agotados en inventario
-  const outCount = state.inventory.filter((i) => i.status === 'agotado' || i.qty <= 0).length;
+  // Badge 2: Productos agotados en Nevera y Despensa
+  const outFreshCount = state.inventory.filter(
+    (i) => i.location !== 'congelador' && (i.status === 'agotado' || i.qty <= 0)
+  ).length;
   const neveraBadge = document.getElementById('badge-nevera-low');
   if (neveraBadge) {
-    neveraBadge.hidden = outCount === 0;
-    neveraBadge.textContent = String(outCount);
+    neveraBadge.hidden = outFreshCount === 0;
+    neveraBadge.textContent = String(outFreshCount);
   }
 
-  // Badge 3: Artículos pendientes en la lista de la compra del próximo ciclo
+  // Badge 3: Pendientes de sacar mañana del Congelador
+  const congeladorBadge = document.getElementById('badge-congelador-count');
+  if (congeladorBadge) {
+    congeladorBadge.hidden = defrostPlan.pendingCount === 0;
+    congeladorBadge.textContent = String(defrostPlan.pendingCount);
+  }
+
+  // Badge 4: Artículos pendientes en la lista de la compra del próximo ciclo
   const pred = computePredictiveShoppingList(state, uiState.selectedShopCycleDayId);
   const pendingShop =
     pred.autoItems.filter((i) => !i.checked).length +
@@ -99,7 +111,6 @@ function renderApp(resetScroll = false) {
   const prevScroll = mainEl.scrollTop;
   updateHeaderAndBadges();
 
-  // Nodo fresco en cada render para evitar acumulación de listeners en app-main
   const viewRoot = document.createElement('div');
   viewRoot.className = 'view-root';
   viewRoot.style.cssText = 'display:flex; flex-direction:column; gap:14px;';
@@ -130,6 +141,8 @@ function renderApp(resetScroll = false) {
     });
   } else if (uiState.activeTab === 'nevera') {
     renderFridgeView(viewRoot, { store, uiState });
+  } else if (uiState.activeTab === 'congelador') {
+    renderFreezerView(viewRoot, { store, uiState });
   } else if (uiState.activeTab === 'compra') {
     renderShoppingView(viewRoot, { store, uiState });
   } else if (uiState.activeTab === 'recetas') {
@@ -141,12 +154,10 @@ function renderApp(resetScroll = false) {
 }
 
 function setupGlobalEvents() {
-  // Bottom Navigation
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.addEventListener('click', () => setActiveTab(btn.dataset.tab));
   });
 
-  // Ajustes
   const settingsBtn = document.getElementById('btn-open-settings');
   if (settingsBtn) {
     settingsBtn.addEventListener('click', () => {
@@ -162,7 +173,6 @@ function setupGlobalEvents() {
     });
   }
 
-  // Botón de instalación PWA (Android/Chrome/Edge)
   const installBtn = document.getElementById('btn-install-pwa');
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
@@ -188,7 +198,6 @@ function setupGlobalEvents() {
     if (tab !== uiState.activeTab) setActiveTab(tab);
   });
 
-  // Suscripción reactiva al store
   store.subscribe(() => renderApp(false));
 }
 
@@ -213,7 +222,6 @@ function startDefrostScheduler() {
   });
 }
 
-// Bootstrap
 setupGlobalEvents();
 registerServiceWorker();
 renderApp(true);

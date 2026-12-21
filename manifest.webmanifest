@@ -55,6 +55,12 @@
       "short_name": "Nevera",
       "url": "./index.html#nevera",
       "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Congelador",
+      "short_name": "Congelador",
+      "url": "./index.html#congelador",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
     }
   ]
 }

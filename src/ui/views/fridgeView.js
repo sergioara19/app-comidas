@@ -2,14 +2,19 @@ import { LOCATIONS, STOCK_STATUSES } from '../../domain/constants.js';
 import { formatNumber, stripAccents } from '../../domain/normalizer.js';
 import { escapeHtml, openSheet, showToast } from '../uiHelpers.js';
 
+const FRIDGE_TABS = [
+  { id: 'nevera', label: 'Nevera', icon: '🧊' },
+  { id: 'despensa', label: 'Despensa', icon: '🥫' },
+];
+
 export function renderFridgeView(container, { store, uiState }) {
   const state = store.getState();
-  const activeLocation = uiState.fridgeLocation || 'nevera';
+  const activeLocation = uiState.fridgeLocation === 'despensa' ? 'despensa' : 'nevera';
   const statusFilter = uiState.fridgeStatusFilter || 'todos';
   const query = uiState.fridgeSearch || '';
 
   const countsByLoc = {};
-  LOCATIONS.forEach((loc) => {
+  FRIDGE_TABS.forEach((loc) => {
     countsByLoc[loc.id] = state.inventory.filter((i) => i.location === loc.id).length;
   });
 
@@ -25,8 +30,8 @@ export function renderFridgeView(container, { store, uiState }) {
     });
 
   container.innerHTML = `
-    <div class="segmented segmented--3" role="tablist" aria-label="Ubicación del inventario">
-      ${LOCATIONS.map(
+    <div class="segmented" role="tablist" aria-label="Nevera o Despensa">
+      ${FRIDGE_TABS.map(
         (loc) => `
         <button
           type="button"
@@ -34,11 +39,8 @@ export function renderFridgeView(container, { store, uiState }) {
           data-action="select-loc"
           data-loc="${loc.id}"
         >
-          <span class="segmented__top">
-            <span>${loc.icon}</span>
-            <span class="pill-count">${countsByLoc[loc.id]}</span>
-          </span>
-          <span>${loc.label}</span>
+          <span>${loc.icon} ${loc.label}</span>
+          <span class="pill-count">${countsByLoc[loc.id]}</span>
         </button>
       `
       ).join('')}
@@ -50,7 +52,7 @@ export function renderFridgeView(container, { store, uiState }) {
         <input
           type="search"
           id="fridge-search-input"
-          placeholder="Buscar en ${escapeHtml(LOCATIONS.find((l) => l.id === activeLocation)?.label || '')}..."
+          placeholder="Buscar en ${escapeHtml(FRIDGE_TABS.find((l) => l.id === activeLocation)?.label || '')}..."
           value="${escapeHtml(query)}"
         />
       </div>
@@ -100,7 +102,7 @@ export function renderFridgeView(container, { store, uiState }) {
   bindFridgeEvents(container, { store, uiState, activeLocation });
 }
 
-function renderStockRow(item) {
+export function renderStockRow(item, extraMetaHtml = '') {
   const statusLabel = STOCK_STATUSES.find((s) => s.id === item.status)?.label || item.status;
   return `
     <article class="stock-row">
@@ -125,7 +127,7 @@ function renderStockRow(item) {
           >
             ${escapeHtml(statusLabel)}
           </button>
-          <span style="font-size:11.5px; color:var(--text-muted);">toca estado o edita</span>
+          ${extraMetaHtml || '<span style="font-size:11.5px; color:var(--text-muted);">toca estado o edita</span>'}
         </div>
       </div>
 
@@ -199,16 +201,18 @@ function bindFridgeEvents(container, { store, uiState, activeLocation }) {
   });
 }
 
-function openStockEditorSheet(store, existing, defaultLocation) {
+export function openStockEditorSheet(store, existing, defaultLocation = 'nevera') {
   const isEdit = Boolean(existing);
 
   openSheet({
-    title: isEdit ? `Editar · ${existing.name}` : 'Nuevo producto en inventario',
+    title: isEdit ? `Editar · ${existing.name}` : defaultLocation === 'congelador' ? '❄️ Nuevo producto congelado' : 'Nuevo producto en inventario',
     contentHtml: `
       <form id="stock-editor-form" style="display:flex; flex-direction:column; gap:12px;">
         <div class="field">
           <label for="stock-name">Producto</label>
-          <input id="stock-name" class="input" type="text" required placeholder="Ej. Caldo de pollo" value="${escapeHtml(existing?.name || '')}" />
+          <input id="stock-name" class="input" type="text" required placeholder="${
+            defaultLocation === 'congelador' ? 'Ej. Lomos de merluza, Croquetas caseras...' : 'Ej. Caldo de pollo'
+          }" value="${escapeHtml(existing?.name || '')}" />
         </div>
 
         <div class="form-grid-2">
@@ -239,15 +243,16 @@ function openStockEditorSheet(store, existing, defaultLocation) {
 
           <div class="field">
             <label for="stock-unit">Unidad</label>
-            <input id="stock-unit" class="input" type="text" list="unit-suggestions" placeholder="uds, g, kg, L, bote..." value="${escapeHtml(existing?.unit || 'uds')}" />
+            <input id="stock-unit" class="input" type="text" list="unit-suggestions" placeholder="uds, g, kg, L, tupper..." value="${escapeHtml(existing?.unit || 'uds')}" />
             <datalist id="unit-suggestions">
               <option value="uds"></option>
               <option value="g"></option>
               <option value="kg"></option>
               <option value="L"></option>
               <option value="ml"></option>
-              <option value="bote"></option>
+              <option value="tupper"></option>
               <option value="bolsa"></option>
+              <option value="bote"></option>
               <option value="pack"></option>
               <option value="latas"></option>
             </datalist>

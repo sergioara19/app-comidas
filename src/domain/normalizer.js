@@ -3,7 +3,7 @@
  * Permite cruzar con fiabilidad ingredientes del menú, recetas y stock.
  */
 
-const STOP_WORDS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'en', 'con', 'al', 'a', 'fresco', 'fresca', 'frescos', 'frescas', 'casero', 'casera', 'caseras', 'caseros', 'entero', 'troceado']);
+const STOP_WORDS = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'en', 'con', 'al', 'a', 'fresco', 'fresca', 'frescos', 'frescas', 'casero', 'casera', 'caseras', 'caseros']);
 
 export function stripAccents(text = '') {
   return String(text)

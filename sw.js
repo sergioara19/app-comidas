@@ -1,7 +1,7 @@
 /* ==========================================================================
    MesaViva · Service Worker (Offline-First PWA)
    ========================================================================== */
-const CACHE_NAME = 'mesaviva-pwa-v3';
+const CACHE_NAME = 'mesaviva-pwa-v4';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -30,6 +30,7 @@ const APP_SHELL_ASSETS = [
   './src/ui/uiHelpers.js',
   './src/ui/views/menuView.js',
   './src/ui/views/fridgeView.js',
+  './src/ui/views/freezerView.js',
   './src/ui/views/shoppingView.js',
   './src/ui/views/recipesView.js',
   './src/ui/views/settingsSheet.js',
