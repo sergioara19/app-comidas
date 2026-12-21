@@ -229,6 +229,44 @@ export function getDishVariations({ dishName = '', ingredients = [] }) {
 }
 
 /**
+ * Construye enlaces verificados a portales gastronómicos españoles de referencia
+ * para ver la elaboración paso a paso de cualquier receta o variación.
+ */
+export function getRecipeExternalLinks(recipe) {
+  const rawName = typeof recipe === 'string' ? recipe : recipe?.searchQuery || recipe?.name || '';
+  const query = rawName
+    .replace(/\([^)]*\)/g, '')
+    .replace(/estilo\s+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!query) return [];
+  const encodedPath = encodeURIComponent(query);
+  const encodedQuery = encodeURIComponent(query);
+
+  return [
+    {
+      site: 'Directo al Paladar',
+      short: 'Directo al Paladar',
+      url: `https://www.directoalpaladar.com/buscar/${encodedPath}`,
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: `https://www.recetasgratis.net/busqueda?q=${encodedQuery}`,
+      primary: false,
+    },
+    {
+      site: 'Cookpad',
+      short: 'Cookpad',
+      url: `https://cookpad.com/es/buscar/${encodedPath}`,
+      primary: false,
+    },
+  ];
+}
+
+/**
  * MODO 2: Cocinar con lo que hay (basado en ingredientes con stock "Disponible").
  */
 export function getRecipesFromStock(inventory = [], { onlyFridge = false } = {}) {

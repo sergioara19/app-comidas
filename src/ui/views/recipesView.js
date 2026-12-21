@@ -1,6 +1,6 @@
 import { DAYS, MEAL_SLOTS } from '../../domain/constants.js';
 import { getMealCourses } from '../../domain/mealModel.js';
-import { getDishVariations, getRecipesFromStock } from '../../domain/recipeEngine.js';
+import { getDishVariations, getRecipeExternalLinks, getRecipesFromStock } from '../../domain/recipeEngine.js';
 import { escapeHtml, openAssignToMenuSheet, showToast } from '../uiHelpers.js';
 
 export function renderRecipesView(container, { store, uiState }) {
@@ -25,6 +25,32 @@ export function renderRecipesView(container, { store, uiState }) {
   }
 }
 
+function renderExternalRecipeLinks(recipe) {
+  const links = getRecipeExternalLinks(recipe);
+  if (!links.length) return '';
+  return `
+    <div class="recipe-links-bar">
+      <span class="recipe-links-label">📖 Ver elaboración paso a paso en:</span>
+      <div class="recipe-links-row">
+        ${links
+          .map(
+            (lnk) => `
+          <a
+            href="${escapeHtml(lnk.url)}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="ext-link-pill ${lnk.primary ? 'ext-link-pill--primary' : ''}"
+          >
+            ${escapeHtml(lnk.short)} ↗
+          </a>
+        `
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
 function getAllMenuDishes(menu) {
   const list = [];
   DAYS.forEach((day) => {
@@ -32,11 +58,18 @@ function getAllMenuDishes(menu) {
       const meal = (menu[day.id] || {})[slot.id];
       if (!meal) return;
       getMealCourses(meal).forEach((course) => {
-        if (course.courseKey === 'dessert') return; // postres no se pasan por el variador de platos salados
+        if (course.courseKey === 'dessert') return;
+        const whoPart = course.forWho ? ` · ${course.forWho}` : '';
         const courseSuffix =
-          course.courseKey === 'first' ? ' (1º)' : course.courseKey === 'second' ? ' (2º)' : '';
+          course.courseKey === 'first'
+            ? ` (1º${whoPart})`
+            : course.courseKey === 'second'
+            ? ` (2º${whoPart})`
+            : whoPart
+            ? ` (${course.forWho})`
+            : '';
         list.push({
-          key: `${day.id}|${slot.id}|${course.courseKey}`,
+          key: `${day.id}|${slot.id}|${course.courseKey}|${course.dishIndex || 0}`,
           label: `${day.label} ${slot.label}${courseSuffix} · ${course.name}`,
           dishName: course.name,
           ingredients: (course.ingredients || []).map((i) => i.name),
@@ -50,7 +83,6 @@ function getAllMenuDishes(menu) {
 function renderVaryMode(container, { store, uiState, state, tabsHtml }) {
   const menuDishes = getAllMenuDishes(state.menu);
 
-  // Inicializar con el primer plato del menú (Puré de verduras) si aún no hay selección
   if (!uiState.varyIngredients || uiState.varyIngredients.length === 0) {
     if (menuDishes.length > 0) {
       uiState.varySelectedDishKey = menuDishes[0].key;
@@ -123,7 +155,7 @@ function renderVaryMode(container, { store, uiState, state, tabsHtml }) {
           <article class="swap-card">
             <div class="swap-card__head">💡 ${escapeHtml(s.title)}</div>
             <div class="swap-card__text">${escapeHtml(s.detail)}</div>
-            <div style="margin-top:4px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <div style="margin-top:4px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
               <span class="chip" style="font-size:11px;">Sobre: ${escapeHtml(s.forIngredient)}</span>
               <button type="button" class="btn btn--xs btn--soft-ok" data-action="add-swap-shop" data-name="${escapeHtml(s.suggestedAdd)}">
                 + Añadir "${escapeHtml(s.suggestedAdd)}" a compra
@@ -164,6 +196,8 @@ function renderVaryMode(container, { store, uiState, state, tabsHtml }) {
                     .join('')}
                 </div>
 
+                ${renderExternalRecipeLinks(alt)}
+
                 <button type="button" class="btn btn--sm btn--soft-brand" data-action="assign-alt" data-idx="${idx}">
                   📅 Usar en mi menú semanal
                 </button>
@@ -177,7 +211,6 @@ function renderVaryMode(container, { store, uiState, state, tabsHtml }) {
     </section>
   `;
 
-  // Eventos de Modo Variar
   const selectEl = container.querySelector('#vary-dish-select');
   selectEl.addEventListener('change', (e) => {
     const val = e.target.value;
@@ -300,6 +333,8 @@ function renderStockMode(container, { store, uiState, state, tabsHtml }) {
             ${rec.low.map((i) => `<span class="chip chip--warn">⚠ ${escapeHtml(i.name)} (poco)</span>`).join('')}
             ${rec.missing.map((i) => `<span class="chip chip--danger">✕ ${escapeHtml(i.name)}</span>`).join('')}
           </div>
+
+          ${renderExternalRecipeLinks(rec)}
 
           <div class="btn-row">
             <button type="button" class="btn btn--sm btn--soft-brand" data-action="assign-stock-rec" data-idx="${idx}">

@@ -1,4 +1,5 @@
 import { DAYS, MEAL_SLOTS } from '../domain/constants.js';
+import { FOR_WHO_PRESETS } from '../domain/mealModel.js';
 
 export function escapeHtml(str = '') {
   return String(str)
@@ -70,7 +71,8 @@ export function closeSheet() {
 }
 
 /**
- * Hoja reutilizable para colocar cualquier receta o variación en 1º de Comida, 2º de Comida o Cena.
+ * Hoja reutilizable para colocar cualquier receta o variación en 1º de Comida, 2º de Comida o Cena
+ * (reemplazando o añadiéndola como plato adicional para Adultos / Niños).
  */
 export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
   const html = `
@@ -97,8 +99,25 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
           </select>
         </div>
       </div>
+
+      <div class="form-grid-2">
+        <div class="field">
+          <label for="assign-mode">Acción</label>
+          <select id="assign-mode" class="select">
+            <option value="replace">Reemplazar plato actual</option>
+            <option value="add">Añadir como otro plato (sin borrar)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="assign-who">¿Para quién?</label>
+          <select id="assign-who" class="select">
+            ${FOR_WHO_PRESETS.map((p) => `<option value="${escapeHtml(p.value)}">${p.icon} ${p.label}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+
       <div class="helper-note">
-        Se copiarán sus ${recipe.ingredients.length} ingredientes automáticamente al hueco elegido sin borrar el resto de la comida.
+        Se copiarán sus ${recipe.ingredients.length} ingredientes automáticamente al menú semanal.
       </div>
       <button type="submit" class="btn btn--primary btn--block">Guardar en el menú</button>
     </form>
@@ -113,9 +132,12 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
         e.preventDefault();
         const dayId = body.querySelector('#assign-day').value;
         const [slotId, courseKey] = body.querySelector('#assign-target').value.split('|');
+        const mode = body.querySelector('#assign-mode').value;
+        const forWho = body.querySelector('#assign-who').value;
 
         const payload = {
           name: recipe.name,
+          forWho,
           notes: recipe.description || '',
           ingredients: (recipe.ingredients || []).map((i) => ({
             name: i.name,
@@ -125,9 +147,9 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
         };
 
         if (slotId === 'comida') {
-          store.setLunchCourse(dayId, courseKey, payload);
+          store.setLunchCourse(dayId, courseKey, payload, { dishIndex: 0, mode });
         } else {
-          store.setMeal(dayId, 'cena', payload);
+          store.setDinnerDish(dayId, payload, { dishIndex: 0, mode });
         }
 
         const dayLabel = DAYS.find((d) => d.id === dayId)?.label || dayId;
@@ -138,7 +160,10 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
               : 'Comida (2º)'
             : MEAL_SLOTS[1].label;
         close();
-        showToast(`"${recipe.name}" añadido al ${dayLabel} · ${targetLabel}`, 'ok');
+        showToast(
+          `"${recipe.name}" ${mode === 'add' ? 'añadido a' : 'guardado en'} ${dayLabel} · ${targetLabel}`,
+          'ok'
+        );
       });
     },
   });

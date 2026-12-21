@@ -32,20 +32,23 @@ function resolveDay(token = '') {
  * "Cena"                         -> { slotId: 'cena', courseKey: null }
  */
 function resolveSlotAndCourse(token = '') {
-  const clean = stripAccents(token).toLowerCase().replace(/\s+/g, ' ').trim();
+  const whoMatch = String(token || '').match(/\(([^)]+)\)/);
+  const forWho = whoMatch ? whoMatch[1].trim() : '';
+  const withoutWho = String(token || '').replace(/\([^)]*\)/g, '');
+  const clean = stripAccents(withoutWho).toLowerCase().replace(/\s+/g, ' ').trim();
   if (!clean) return null;
 
-  if (/^(cena|noche)$/.test(clean)) {
-    return { slotId: 'cena', courseKey: null };
+  if (/^(cena|noche)/.test(clean)) {
+    return { slotId: 'cena', courseKey: null, forWho };
   }
   if (/postre/.test(clean)) {
-    return { slotId: 'comida', courseKey: 'dessert' };
+    return { slotId: 'comida', courseKey: 'dessert', forWho: '' };
   }
   if (/(2[oº°]?|segundo)/.test(clean)) {
-    return { slotId: 'comida', courseKey: 'second' };
+    return { slotId: 'comida', courseKey: 'second', forWho };
   }
   if (/(1[oº°]?|primero|comida|almuerzo|mediodia)/.test(clean)) {
-    return { slotId: 'comida', courseKey: 'first' };
+    return { slotId: 'comida', courseKey: 'first', forWho };
   }
   return null;
 }
@@ -272,7 +275,7 @@ function parseCsvMenu(lines) {
       meal:
         resolved.courseKey === 'dessert'
           ? { kind: inferDessertKind(dishName), name: dishName, ingredients }
-          : { name: dishName, notes: cols[5] || '', ingredients },
+          : { name: dishName, forWho: resolved.forWho || '', notes: cols[5] || '', ingredients },
     });
   });
 
@@ -292,10 +295,10 @@ function parseStructuredTextMenu(lines) {
     }
 
     const matchFull = line.match(
-      /^(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|lun|mar|mi[eé]|jue|vie|s[aá]b|dom)\s+(comida\s*(?:1[oº°]?|2[oº°]?|primero|segundo|postre)?|almuerzo\s*(?:1[oº°]?|2[oº°]?|postre)?|1[oº°]|2[oº°]|primero|segundo|postre|cena)\s*[:\-–]\s*(.+)$/i
+      /^(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|lun|mar|mi[eé]|jue|vie|s[aá]b|dom)\s+((?:comida\s*(?:1[oº°]?|2[oº°]?|primero|segundo|postre)?|almuerzo\s*(?:1[oº°]?|2[oº°]?|postre)?|1[oº°]|2[oº°]|primero|segundo|postre|cena)(?:\s*\([^)]+\))?)\s*[:\-–]\s*(.+)$/i
     );
     const matchSlotOnly = line.match(
-      /^(comida\s*(?:1[oº°]?|2[oº°]?|primero|segundo|postre)?|1[oº°]|2[oº°]|primero|segundo|postre|cena)\s*[:\-–]\s*(.+)$/i
+      /^((?:comida\s*(?:1[oº°]?|2[oº°]?|primero|segundo|postre)?|1[oº°]|2[oº°]|primero|segundo|postre|cena)(?:\s*\([^)]+\))?)\s*[:\-–]\s*(.+)$/i
     );
 
     let dayId = null;
@@ -341,7 +344,7 @@ function parseStructuredTextMenu(lines) {
       meal:
         resolved.courseKey === 'dessert'
           ? { kind: inferDessertKind(dishName), name: dishName, ingredients }
-          : { name: dishName, notes: '', ingredients },
+          : { name: dishName, forWho: resolved.forWho || '', notes: '', ingredients },
     });
   });
 

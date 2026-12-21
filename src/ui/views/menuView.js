@@ -3,8 +3,11 @@ import { dayHasFrozenIngredients, getTomorrowDefrostPlan, sendDefrostNotificatio
 import { IMPORT_TEMPLATES, parseImportedMenu } from '../../domain/importParser.js';
 import {
   DESSERT_PRESETS,
+  FOR_WHO_PRESETS,
   ensureLunchStructure,
+  formatDishesCompact,
   getAllMealIngredients,
+  getCourseDishes,
   getMealCourses,
 } from '../../domain/mealModel.js';
 import { findBestStockMatch, parseQuantityText } from '../../domain/normalizer.js';
@@ -152,6 +155,13 @@ function renderDefrostBanner(plan, settings) {
   `;
 }
 
+function renderWhoBadge(forWho = '') {
+  if (!forWho) return '';
+  const isKids = /ni[ñn]/i.test(forWho);
+  const icon = isKids ? '🧒' : /adult/i.test(forWho) ? '👨‍👩‍👧' : '🏷️';
+  return `<span class="who-badge ${isKids ? 'who-badge--kids' : ''}">${icon} ${escapeHtml(forWho)}</span>`;
+}
+
 function renderIngredientChips(ingredients, inventory) {
   if (!ingredients || !ingredients.length) {
     return '<span style="font-size:12px; color:var(--text-muted);">Sin ingredientes detallados</span>';
@@ -209,7 +219,7 @@ function renderLunchCard(dayId, rawLunch, inventory, cookedToday) {
           <span class="meal-slot-badge">☀️ Comida · 1º, 2º y Postre</span>
           <p style="margin:6px 0 0; font-size:13.5px; color:var(--text-secondary);">Sin comida planificada todavía</p>
         </div>
-        <button type="button" class="btn btn--primary btn--sm" data-action="edit-course" data-day="${dayId}" data-course="first">
+        <button type="button" class="btn btn--primary btn--sm" data-action="edit-course" data-day="${dayId}" data-course="first" data-idx="0">
           + Planificar
         </button>
       </article>
@@ -219,8 +229,9 @@ function renderLunchCard(dayId, rawLunch, inventory, cookedToday) {
   const allIngs = getAllMealIngredients(lunch);
   const frozenCount = allIngs.filter((i) => i.frozen).length;
 
-  const renderCourseBlock = (courseKey, badgeLabel, badgeMod, courseObj) => {
-    if (!courseObj || !courseObj.name) {
+  const renderCourseBlock = (courseKey, badgeLabel, badgeMod, courseVal) => {
+    const dishes = getCourseDishes(courseVal);
+    if (!dishes.length) {
       return `
         <div class="course-block" style="border-style:dashed; background:transparent;">
           <div class="course-block__head" style="align-items:center;">
@@ -228,7 +239,7 @@ function renderLunchCard(dayId, rawLunch, inventory, cookedToday) {
               <span class="course-badge ${badgeMod}">${badgeLabel}</span>
               <span style="font-size:13px; color:var(--text-muted);">Sin ${badgeLabel} plato añadido</span>
             </div>
-            <button type="button" class="btn btn--xs btn--soft-brand" data-action="edit-course" data-day="${dayId}" data-course="${courseKey}">
+            <button type="button" class="btn btn--xs btn--soft-brand" data-action="edit-course" data-day="${dayId}" data-course="${courseKey}" data-idx="0">
               + Añadir ${badgeLabel}
             </button>
           </div>
@@ -238,40 +249,63 @@ function renderLunchCard(dayId, rawLunch, inventory, cookedToday) {
 
     return `
       <div class="course-block">
-        <div class="course-block__head">
-          <div style="display:flex; align-items:flex-start; gap:8px; min-width:0;">
-            <span class="course-badge ${badgeMod}" style="margin-top:1px;">${badgeLabel}</span>
-            <div style="min-width:0;">
-              <h3 class="course-title">${escapeHtml(courseObj.name)}</h3>
-              ${
-                courseObj.notes
-                  ? `<p style="margin:2px 0 0; font-size:12px; color:var(--text-secondary);">${escapeHtml(courseObj.notes)}</p>`
-                  : ''
-              }
+        ${dishes
+          .map(
+            (dish, idx) => `
+          <div class="${idx > 0 ? 'course-subdish' : ''}" style="display:flex; flex-direction:column; gap:7px;">
+            <div class="course-block__head">
+              <div style="display:flex; align-items:flex-start; gap:8px; min-width:0;">
+                <span class="course-badge ${badgeMod}" style="margin-top:1px;">${badgeLabel}</span>
+                <div style="min-width:0;">
+                  <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <h3 class="course-title">${escapeHtml(dish.name)}</h3>
+                    ${renderWhoBadge(dish.forWho)}
+                  </div>
+                  ${
+                    dish.notes
+                      ? `<p style="margin:2px 0 0; font-size:12px; color:var(--text-secondary);">${escapeHtml(dish.notes)}</p>`
+                      : ''
+                  }
+                </div>
+              </div>
+              <div class="course-mini-actions">
+                <button
+                  type="button"
+                  class="course-mini-btn"
+                  data-action="vary-course"
+                  data-day="${dayId}"
+                  data-course="${courseKey}"
+                  data-idx="${idx}"
+                  title="Variar este plato"
+                  aria-label="Variar plato"
+                >✨</button>
+                <button
+                  type="button"
+                  class="course-mini-btn"
+                  data-action="edit-course"
+                  data-day="${dayId}"
+                  data-course="${courseKey}"
+                  data-idx="${idx}"
+                  title="Editar plato"
+                  aria-label="Editar plato"
+                >✏️</button>
+              </div>
             </div>
+            ${renderIngredientChips(dish.ingredients, inventory)}
           </div>
-          <div class="course-mini-actions">
-            <button
-              type="button"
-              class="course-mini-btn"
-              data-action="vary-course"
-              data-day="${dayId}"
-              data-course="${courseKey}"
-              title="Variar este plato"
-              aria-label="Variar ${badgeLabel} plato"
-            >✨</button>
-            <button
-              type="button"
-              class="course-mini-btn"
-              data-action="edit-course"
-              data-day="${dayId}"
-              data-course="${courseKey}"
-              title="Editar ${badgeLabel} plato"
-              aria-label="Editar ${badgeLabel} plato"
-            >✏️</button>
-          </div>
-        </div>
-        ${renderIngredientChips(courseObj.ingredients, inventory)}
+        `
+          )
+          .join('')}
+
+        <button
+          type="button"
+          class="add-alt-btn"
+          data-action="add-alt-course"
+          data-day="${dayId}"
+          data-course="${courseKey}"
+        >
+          + Añadir otro ${badgeLabel} plato (ej. Niños / Adultos)
+        </button>
       </div>
     `;
   };
@@ -293,6 +327,7 @@ function renderLunchCard(dayId, rawLunch, inventory, cookedToday) {
           data-action="edit-course"
           data-day="${dayId}"
           data-course="first"
+          data-idx="0"
         >
           ✏️ Editar
         </button>
@@ -301,7 +336,7 @@ function renderLunchCard(dayId, rawLunch, inventory, cookedToday) {
       ${renderCourseBlock('first', '1º', 'course-badge--first', lunch.first)}
       ${renderCourseBlock('second', '2º', 'course-badge--second', lunch.second)}
 
-      <!-- Postre: Fruta o Yogures (con cambio rápido en 1 toque) -->
+      <!-- Postre: Fruta o Yogures -->
       <div class="dessert-row">
         <div style="display:flex; align-items:center; gap:7px; min-width:0;">
           <span class="course-badge course-badge--dessert">Postre</span>
@@ -357,15 +392,16 @@ function renderLunchCard(dayId, rawLunch, inventory, cookedToday) {
   `;
 }
 
-function renderDinnerCard(dayId, meal, inventory, cookedToday) {
-  if (!meal) {
+function renderDinnerCard(dayId, rawDinner, inventory, cookedToday) {
+  const dishes = getCourseDishes(rawDinner);
+  if (!dishes.length) {
     return `
       <article class="card meal-empty">
         <div>
           <span class="meal-slot-badge meal-slot-badge--cena">🌙 Cena</span>
           <p style="margin:6px 0 0; font-size:13.5px; color:var(--text-secondary);">Sin cena planificada todavía</p>
         </div>
-        <button type="button" class="btn btn--primary btn--sm" data-action="edit-dinner" data-day="${dayId}">
+        <button type="button" class="btn btn--primary btn--sm" data-action="edit-dinner" data-day="${dayId}" data-idx="0">
           + Añadir
         </button>
       </article>
@@ -373,33 +409,46 @@ function renderDinnerCard(dayId, meal, inventory, cookedToday) {
   }
 
   const isCooked = Boolean(cookedToday[`${dayId}|cena`]);
-  const frozenCount = (meal.ingredients || []).filter((i) => i.frozen).length;
+  const frozenCount = dishes.reduce(
+    (sum, d) => sum + (d.ingredients || []).filter((i) => i.frozen).length,
+    0
+  );
 
   return `
     <article class="card meal-card">
-      <div class="meal-card__top">
-        <div style="min-width:0;">
-          <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
-            <span class="meal-slot-badge meal-slot-badge--cena">🌙 Cena</span>
-            ${frozenCount > 0 ? `<span class="chip chip--ice" style="padding:2px 8px; font-size:11px;">❄️ ${frozenCount} congelado${frozenCount > 1 ? 's' : ''}</span>` : ''}
-            ${isCooked ? '<span class="cooked-pill">✓ Cocinada hoy</span>' : ''}
-          </div>
-          <h3 class="meal-title">${escapeHtml(meal.name)}</h3>
-          ${meal.notes ? `<p style="margin:4px 0 0; font-size:12.5px; color:var(--text-secondary);">${escapeHtml(meal.notes)}</p>` : ''}
+      <div class="meal-card__top" style="align-items:center;">
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <span class="meal-slot-badge meal-slot-badge--cena">🌙 Cena</span>
+          ${frozenCount > 0 ? `<span class="chip chip--ice" style="padding:2px 8px; font-size:11px;">❄️ ${frozenCount} congelado${frozenCount > 1 ? 's' : ''}</span>` : ''}
+          ${isCooked ? '<span class="cooked-pill">✓ Cocinada hoy</span>' : ''}
         </div>
-        <button
-          type="button"
-          class="icon-btn icon-btn--sm"
-          data-action="edit-dinner"
-          data-day="${dayId}"
-          aria-label="Editar cena"
-          title="Editar cena"
-        >
-          ✏️
+        <button type="button" class="add-alt-btn" data-action="add-alt-dinner" data-day="${dayId}">
+          + Otra opción
         </button>
       </div>
 
-      ${renderIngredientChips(meal.ingredients, inventory)}
+      ${dishes
+        .map(
+          (dish, idx) => `
+        <div class="${idx > 0 ? 'course-subdish' : ''}" style="display:flex; flex-direction:column; gap:8px;">
+          <div class="course-block__head">
+            <div style="min-width:0;">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <h3 class="meal-title" style="margin:0; font-size:${dishes.length > 1 ? '15.5px' : '17px'};">${escapeHtml(dish.name)}</h3>
+                ${renderWhoBadge(dish.forWho)}
+              </div>
+              ${dish.notes ? `<p style="margin:3px 0 0; font-size:12.5px; color:var(--text-secondary);">${escapeHtml(dish.notes)}</p>` : ''}
+            </div>
+            <div class="course-mini-actions">
+              <button type="button" class="course-mini-btn" data-action="vary-dinner" data-day="${dayId}" data-idx="${idx}" title="Variar plato" aria-label="Variar plato">✨</button>
+              <button type="button" class="course-mini-btn" data-action="edit-dinner" data-day="${dayId}" data-idx="${idx}" title="Editar cena" aria-label="Editar cena">✏️</button>
+            </div>
+          </div>
+          ${renderIngredientChips(dish.ingredients, inventory)}
+        </div>
+      `
+        )
+        .join('')}
 
       <div class="meal-actions">
         <button
@@ -409,15 +458,7 @@ function renderDinnerCard(dayId, meal, inventory, cookedToday) {
           data-day="${dayId}"
           data-slot="cena"
         >
-          ${isCooked ? '✓ Descontar otra vez' : '🍳 Plato cocinado'}
-        </button>
-        <button
-          type="button"
-          class="btn btn--sm btn--soft-brand"
-          data-action="vary-dinner"
-          data-day="${dayId}"
-        >
-          ✨ Variar
+          ${isCooked ? '✓ Descontar otra vez' : '🍳 Cena cocinada (descontar stock)'}
         </button>
       </div>
     </article>
@@ -430,9 +471,9 @@ function renderFullWeekContent(state, todayId) {
       ${DAYS.map((day) => {
         const dayMenu = state.menu[day.id] || {};
         const lunch = dayMenu.comida ? ensureLunchStructure(dayMenu.comida) : null;
-        const dinner = dayMenu.cena;
+        const dinnerDishes = getCourseDishes(dayMenu.cena);
         const lunchFrozen = lunch && getAllMealIngredients(lunch).some((i) => i.frozen);
-        const dinnerFrozen = dinner && (dinner.ingredients || []).some((i) => i.frozen);
+        const dinnerFrozen = dinnerDishes.some((d) => (d.ingredients || []).some((i) => i.frozen));
         const dIcon = lunch?.dessert?.kind === 'yogures' ? '🥛' : lunch?.dessert?.kind === 'fruta' ? '🍎' : '🍮';
 
         return `
@@ -450,8 +491,8 @@ function renderFullWeekContent(state, todayId) {
                 ${
                   lunch
                     ? `
-                  <span class="week-course-line"><strong>1º</strong> ${escapeHtml(lunch.first?.name || '—')}</span>
-                  <span class="week-course-line"><strong style="color:var(--ok);">2º</strong> ${escapeHtml(lunch.second?.name || '—')}</span>
+                  <span class="week-course-line"><strong>1º</strong> ${escapeHtml(formatDishesCompact(lunch.first))}</span>
+                  <span class="week-course-line"><strong style="color:var(--ok);">2º</strong> ${escapeHtml(formatDishesCompact(lunch.second))}</span>
                   <span class="week-mini-meta">${lunch.dessert ? `${dIcon} ${escapeHtml(lunch.dessert.name)}` : 'Sin postre'}</span>
                 `
                     : '<span class="week-mini-name"><em style="color:var(--text-muted); font-weight:500;">+ Planificar</em></span>'
@@ -464,10 +505,14 @@ function renderFullWeekContent(state, todayId) {
                   ${dinnerFrozen ? '<span title="Lleva congelados">❄️</span>' : ''}
                 </span>
                 <span class="week-mini-name">${
-                  dinner ? escapeHtml(dinner.name) : '<em style="color:var(--text-muted); font-weight:500;">+ Añadir</em>'
+                  dinnerDishes.length
+                    ? escapeHtml(formatDishesCompact(dayMenu.cena))
+                    : '<em style="color:var(--text-muted); font-weight:500;">+ Añadir</em>'
                 }</span>
                 <span class="week-mini-meta">${
-                  dinner ? `${(dinner.ingredients || []).length} ingr.` : 'Toca para planificar'
+                  dinnerDishes.length
+                    ? `${dinnerDishes.reduce((s, d) => s + (d.ingredients || []).length, 0)} ingr.`
+                    : 'Toca para planificar'
                 }</span>
               </button>
             </div>
@@ -541,7 +586,21 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
       openSingleDishEditorSheet(store, {
         dayId: btn.dataset.day,
         slotId: 'comida',
-        courseKey: btn.dataset.course, // 'first' | 'second'
+        courseKey: btn.dataset.course,
+        dishIndex: Number(btn.dataset.idx) || 0,
+        mode: 'replace',
+      });
+      return;
+    }
+
+    if (action === 'add-alt-course') {
+      openSingleDishEditorSheet(store, {
+        dayId: btn.dataset.day,
+        slotId: 'comida',
+        courseKey: btn.dataset.course,
+        dishIndex: -1,
+        mode: 'add',
+        defaultForWho: 'Niños',
       });
       return;
     }
@@ -556,6 +615,20 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
         dayId: btn.dataset.day,
         slotId: 'cena',
         courseKey: null,
+        dishIndex: Number(btn.dataset.idx) || 0,
+        mode: 'replace',
+      });
+      return;
+    }
+
+    if (action === 'add-alt-dinner') {
+      openSingleDishEditorSheet(store, {
+        dayId: btn.dataset.day,
+        slotId: 'cena',
+        courseKey: null,
+        dishIndex: -1,
+        mode: 'add',
+        defaultForWho: 'Niños',
       });
       return;
     }
@@ -567,26 +640,30 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
 
     if (action === 'vary-course') {
       const lunch = ensureLunchStructure((store.getState().menu[btn.dataset.day] || {}).comida);
-      const course = lunch && lunch[btn.dataset.course];
-      if (course) {
+      const dishes = lunch ? getCourseDishes(lunch[btn.dataset.course]) : [];
+      const idx = Number(btn.dataset.idx) || 0;
+      const dish = dishes[idx];
+      if (dish) {
         onNavigateToRecipes({
           mode: 'vary',
-          dishKey: `${btn.dataset.day}|comida|${btn.dataset.course}`,
-          dishName: course.name,
-          ingredients: (course.ingredients || []).map((i) => i.name),
+          dishKey: `${btn.dataset.day}|comida|${btn.dataset.course}|${idx}`,
+          dishName: dish.name,
+          ingredients: (dish.ingredients || []).map((i) => i.name),
         });
       }
       return;
     }
 
     if (action === 'vary-dinner') {
-      const meal = (store.getState().menu[btn.dataset.day] || {}).cena;
-      if (meal) {
+      const dishes = getCourseDishes((store.getState().menu[btn.dataset.day] || {}).cena);
+      const idx = Number(btn.dataset.idx) || 0;
+      const dish = dishes[idx];
+      if (dish) {
         onNavigateToRecipes({
           mode: 'vary',
-          dishKey: `${btn.dataset.day}|cena|single`,
-          dishName: meal.name,
-          ingredients: (meal.ingredients || []).map((i) => i.name),
+          dishKey: `${btn.dataset.day}|cena|single|${idx}`,
+          dishName: dish.name,
+          ingredients: (dish.ingredients || []).map((i) => i.name),
         });
       }
       return;
@@ -598,29 +675,39 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
   });
 }
 
-function openSingleDishEditorSheet(store, { dayId, slotId, courseKey }) {
+function openSingleDishEditorSheet(
+  store,
+  { dayId, slotId, courseKey, dishIndex = 0, mode = 'replace', defaultForWho = '' }
+) {
   const day = getDayById(dayId);
   const state = store.getState();
   const isLunch = slotId === 'comida';
   const lunch = isLunch ? ensureLunchStructure((state.menu[dayId] || {}).comida) : null;
-  const existing = isLunch ? lunch?.[courseKey] : (state.menu[dayId] || {}).cena;
+  const currentList = isLunch
+    ? getCourseDishes(lunch?.[courseKey])
+    : getCourseDishes((state.menu[dayId] || {}).cena);
+
+  const isAddingExtra = mode === 'add';
+  const existing = !isAddingExtra ? currentList[dishIndex] || null : null;
 
   const titlePrefix = isLunch
-    ? `☀️ Comida · ${courseKey === 'first' ? '1º plato' : '2º plato'}`
-    : '🌙 Cena';
+    ? `☀️ Comida · ${courseKey === 'first' ? '1º plato' : '2º plato'}${isAddingExtra ? ' (adicional)' : ''}`
+    : `🌙 Cena${isAddingExtra ? ' (opción adicional)' : ''}`;
 
   const draftIngredients =
     existing && existing.ingredients && existing.ingredients.length
       ? existing.ingredients.map((i) => ({ ...i }))
       : [{ name: '', qty: '', frozen: false }];
 
+  const initialWho = existing ? existing.forWho || '' : defaultForWho;
+
   const buildRowsHtml = (rows) =>
     rows
       .map(
         (ing, idx) => `
       <div class="ing-editor-row" data-row-idx="${idx}">
-        <input type="text" class="input" data-field="name" placeholder="Ingrediente (ej. Merluza)" value="${escapeHtml(ing.name)}" />
-        <input type="text" class="input" data-field="qty" placeholder="Cant. (4 uds)" value="${escapeHtml(ing.qty)}" />
+        <input type="text" class="input" data-field="name" placeholder="Ingrediente (ej. Bacalao, Hamburguesa)" value="${escapeHtml(ing.name)}" />
+        <input type="text" class="input" data-field="qty" placeholder="Cant. (2 uds)" value="${escapeHtml(ing.qty)}" />
         <button type="button" class="freeze-toggle ${ing.frozen ? 'is-frozen' : ''}" data-action="toggle-frozen" title="Marcar como Congelado" aria-pressed="${ing.frozen}">
           ❄️
         </button>
@@ -630,15 +717,16 @@ function openSingleDishEditorSheet(store, { dayId, slotId, courseKey }) {
       )
       .join('');
 
-  const courseSwitchHtml = isLunch
-    ? `
+  const courseSwitchHtml =
+    isLunch && !isAddingExtra
+      ? `
       <div class="segmented">
         <button type="button" class="segmented__btn ${courseKey === 'first' ? 'is-active' : ''}" data-switch-course="first">1º plato</button>
         <button type="button" class="segmented__btn ${courseKey === 'second' ? 'is-active' : ''}" data-switch-course="second">2º plato</button>
         <button type="button" class="segmented__btn" data-switch-course="dessert">🍎 Postre</button>
       </div>
     `
-    : '';
+      : '';
 
   openSheet({
     title: `${day.label} · ${titlePrefix}`,
@@ -647,12 +735,32 @@ function openSingleDishEditorSheet(store, { dayId, slotId, courseKey }) {
       <form id="meal-editor-form" style="display:flex; flex-direction:column; gap:13px;">
         <div class="field">
           <label for="meal-name-input">Nombre del plato</label>
-          <input id="meal-name-input" class="input" type="text" required placeholder="Ej. Puré de verduras / Pollo a la plancha" value="${escapeHtml(existing?.name || '')}" />
+          <input id="meal-name-input" class="input" type="text" required placeholder="${
+            isAddingExtra ? 'Ej. Hamburguesas caseras / Bacalao al horno' : 'Ej. Puré de verduras / Bacalao al horno'
+          }" value="${escapeHtml(existing?.name || '')}" />
+        </div>
+
+        <div class="field">
+          <label>¿Para quién es este plato? <span style="font-weight:500; color:var(--text-muted);">(opcional, útil si hay 2 platos)</span></label>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:4px;">
+            ${FOR_WHO_PRESETS.map(
+              (p) => `
+              <button
+                type="button"
+                class="filter-pill ${initialWho === p.value ? 'is-active' : ''}"
+                data-pick-who="${escapeHtml(p.value)}"
+              >
+                ${p.icon} ${p.label}
+              </button>
+            `
+            ).join('')}
+          </div>
+          <input id="meal-who-input" class="input" type="text" placeholder="Todos (dejar vacío) o escribe ej. Adultos, Niños, Sin gluten..." value="${escapeHtml(initialWho)}" style="min-height:38px; font-size:13.5px;" />
         </div>
 
         <div class="field">
           <label for="meal-notes-input">Notas rápidas (opcional)</label>
-          <input id="meal-notes-input" class="input" type="text" placeholder="Ej. Hornear 18 min o servir con picatostes" value="${escapeHtml(existing?.notes || '')}" />
+          <input id="meal-notes-input" class="input" type="text" placeholder="Ej. Hornear 18 min o a la plancha" value="${escapeHtml(existing?.notes || '')}" />
         </div>
 
         <div class="field">
@@ -666,8 +774,8 @@ function openSingleDishEditorSheet(store, { dayId, slotId, courseKey }) {
         </div>
 
         <div class="btn-row" style="margin-top:4px;">
-          ${existing ? '<button type="button" class="btn btn--ghost-danger" id="btn-delete-meal">Vaciar plato</button>' : ''}
-          <button type="submit" class="btn btn--primary">Guardar plato</button>
+          ${existing ? '<button type="button" class="btn btn--ghost-danger" id="btn-delete-meal">Quitar plato</button>' : ''}
+          <button type="submit" class="btn btn--primary">${isAddingExtra ? 'Añadir plato adicional' : 'Guardar plato'}</button>
         </div>
       </form>
     `,
@@ -676,6 +784,19 @@ function openSingleDishEditorSheet(store, { dayId, slotId, courseKey }) {
       const addBtn = body.querySelector('#btn-add-ing-row');
       const form = body.querySelector('#meal-editor-form');
       const delBtn = body.querySelector('#btn-delete-meal');
+      const whoInput = body.querySelector('#meal-who-input');
+
+      body.querySelectorAll('[data-pick-who]').forEach((pBtn) => {
+        pBtn.addEventListener('click', () => {
+          whoInput.value = pBtn.dataset.pickWho;
+          body.querySelectorAll('[data-pick-who]').forEach((b) => b.classList.toggle('is-active', b === pBtn));
+        });
+      });
+
+      whoInput.addEventListener('input', () => {
+        const val = whoInput.value.trim();
+        body.querySelectorAll('[data-pick-who]').forEach((b) => b.classList.toggle('is-active', b.dataset.pickWho === val));
+      });
 
       body.querySelectorAll('[data-switch-course]').forEach((swBtn) => {
         swBtn.addEventListener('click', () => {
@@ -684,7 +805,7 @@ function openSingleDishEditorSheet(store, { dayId, slotId, courseKey }) {
           if (next === 'dessert') {
             openDessertEditorSheet(store, dayId);
           } else {
-            openSingleDishEditorSheet(store, { dayId, slotId: 'comida', courseKey: next });
+            openSingleDishEditorSheet(store, { dayId, slotId: 'comida', courseKey: next, dishIndex: 0 });
           }
         });
       });
@@ -733,12 +854,12 @@ function openSingleDishEditorSheet(store, { dayId, slotId, courseKey }) {
       if (delBtn) {
         delBtn.addEventListener('click', () => {
           if (isLunch) {
-            store.setLunchCourse(dayId, courseKey, null);
+            store.setLunchCourse(dayId, courseKey, null, { dishIndex, mode: 'replace' });
           } else {
-            store.setMeal(dayId, 'cena', null);
+            store.setDinnerDish(dayId, null, { dishIndex, mode: 'replace' });
           }
           close();
-          showToast('Plato eliminado del hueco');
+          showToast('Plato eliminado');
         });
       }
 
@@ -746,22 +867,24 @@ function openSingleDishEditorSheet(store, { dayId, slotId, courseKey }) {
         e.preventDefault();
         syncDomToDraft();
         const name = body.querySelector('#meal-name-input').value.trim();
+        const forWho = whoInput.value.trim();
         const notes = body.querySelector('#meal-notes-input').value.trim();
         if (!name) return;
 
         const payload = {
           name,
+          forWho,
           notes,
           ingredients: draftIngredients,
         };
 
         if (isLunch) {
-          store.setLunchCourse(dayId, courseKey, payload);
+          store.setLunchCourse(dayId, courseKey, payload, { dishIndex, mode });
         } else {
-          store.setMeal(dayId, 'cena', { id: existing?.id, ...payload });
+          store.setDinnerDish(dayId, payload, { dishIndex, mode });
         }
         close();
-        showToast(`Guardado: ${name}`, 'ok');
+        showToast(isAddingExtra ? `Añadido: ${name}` : `Guardado: ${name}`, 'ok');
       });
     },
   });
@@ -839,7 +962,7 @@ function openDessertEditorSheet(store, dayId) {
         swBtn.addEventListener('click', () => {
           const next = swBtn.dataset.switchCourse;
           if (next === 'dessert') return;
-          openSingleDishEditorSheet(store, { dayId, slotId: 'comida', courseKey: next });
+          openSingleDishEditorSheet(store, { dayId, slotId: 'comida', courseKey: next, dishIndex: 0 });
         });
       });
 
@@ -939,7 +1062,7 @@ function openCookedDeductionSheet(store, dayId, slotId) {
 
       return `
         <div style="display:flex; flex-direction:column; gap:7px;">
-          <div style="font-size:12.5px; font-weight:750; color:var(--text-secondary); display:flex; align-items:center; gap:6px;">
+          <div style="font-size:12.5px; font-weight:750; color:var(--text-secondary); display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
             ${course.badge ? `<span class="chip chip--brand" style="padding:1px 7px; font-size:11px;">${escapeHtml(course.badge)}</span>` : ''}
             <span>${escapeHtml(course.name)}</span>
           </div>
@@ -953,7 +1076,7 @@ function openCookedDeductionSheet(store, dayId, slotId) {
     title: slotId === 'comida' ? '🍳 Comida cocinada' : '🍳 Cena cocinada',
     contentHtml: `
       <p class="helper-note" style="margin:0;">
-        Desmarca o ajusta los ingredientes de <strong>${slotId === 'comida' ? '1º, 2º y Postre' : 'la cena'}</strong> que quieras descontar ahora de tu inventario.
+        Desmarca o ajusta los ingredientes que quieras descontar ahora de tu inventario.
       </p>
 
       <form id="cooked-form" style="display:flex; flex-direction:column; gap:12px;">
@@ -999,7 +1122,7 @@ function openImportMenuSheet(store) {
     title: '📥 Importar menús semanales',
     contentHtml: `
       <p class="helper-note" style="margin:0;">
-        Pega tus menús actuales o sube un archivo en <strong>Texto</strong>, <strong>CSV</strong> o <strong>JSON</strong>. Soporta <code>Comida 1º</code>, <code>Comida 2º</code>, <code>Comida Postre</code> y <code>Cena</code>. Añade <code>[congelado]</code> para activar la alerta del día anterior.
+        Pega tus menús actuales o sube un archivo en <strong>Texto</strong>, <strong>CSV</strong> o <strong>JSON</strong>. Soporta <code>Comida 1º</code>, <code>Comida 2º</code> (incluso varios, p. ej. <code>Comida 2º (Adultos)</code> y <code>Comida 2º (Niños)</code>), <code>Comida Postre</code> y <code>Cena</code>.
       </p>
 
       <div class="btn-row">
@@ -1015,7 +1138,7 @@ function openImportMenuSheet(store) {
 
       <div class="field">
         <label for="import-textarea">O pega aquí tu menú</label>
-        <textarea id="import-textarea" class="textarea" placeholder="Lunes Comida 1º: Puré de verduras | patatas (3 uds), zanahoria (3 uds)&#10;Lunes Comida 2º: Pollo a la plancha | pechuga de pollo (400 g) [congelado]&#10;Lunes Comida Postre: Fruta (manzanas)"></textarea>
+        <textarea id="import-textarea" class="textarea" placeholder="Lunes Comida 1º: Puré de verduras | patatas (3 uds), zanahoria (3 uds)&#10;Lunes Comida 2º (Adultos): Bacalao al horno | bacalao (2 uds) [congelado]&#10;Lunes Comida 2º (Niños): Hamburguesas | hamburguesas (2 uds) [congelado]&#10;Lunes Comida Postre: Fruta (manzanas)"></textarea>
       </div>
 
       <div id="import-preview" class="card card--soft" style="font-size:13px;">
@@ -1043,9 +1166,10 @@ function openImportMenuSheet(store) {
       let latestParsed = { meals: [], warnings: [] };
 
       const formatEntrySlot = (m) => {
-        if (m.slotId === 'cena') return 'Cena';
-        if (m.courseKey === 'first') return 'Comida 1º';
-        if (m.courseKey === 'second') return 'Comida 2º';
+        const who = m.meal?.forWho ? ` (${m.meal.forWho})` : '';
+        if (m.slotId === 'cena') return `Cena${who}`;
+        if (m.courseKey === 'first') return `Comida 1º${who}`;
+        if (m.courseKey === 'second') return `Comida 2º${who}`;
         if (m.courseKey === 'dessert') return 'Comida Postre';
         return 'Comida';
       };

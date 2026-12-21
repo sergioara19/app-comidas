@@ -95,14 +95,15 @@ export function computePredictiveShoppingList(state, selectedShopDayId = null, n
         const entry = aggregated.get(key);
         if (ing.frozen) entry.frozen = true;
 
+        const whoTag = ing.forWho ? ` (${ing.forWho})` : '';
         const courseTag =
           ing.courseKey === 'first'
-            ? ' 1º'
+            ? ` 1º${whoTag}`
             : ing.courseKey === 'second'
-            ? ' 2º'
+            ? ` 2º${whoTag}`
             : ing.courseKey === 'dessert'
             ? ' Postre'
-            : '';
+            : whoTag;
 
         entry.usages.push({
           dayId,

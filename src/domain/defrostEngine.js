@@ -20,15 +20,17 @@ export function getTomorrowDefrostPlan(state, now = new Date()) {
     getAllMealIngredients(meal).forEach((ing) => {
       if (!ing.frozen) return;
       const coursePart = ing.courseKey && ing.courseKey !== 'single' ? `|${ing.courseKey}` : '';
-      const key = `${tomorrowId}|${slot.id}${coursePart}|${ing.name.toLowerCase().trim()}`;
+      const idxPart = ing.dishIndex ? `|${ing.dishIndex}` : '';
+      const key = `${tomorrowId}|${slot.id}${coursePart}${idxPart}|${ing.name.toLowerCase().trim()}`;
+      const whoTag = ing.forWho ? ` (${ing.forWho})` : '';
       const slotDesc =
         ing.courseKey === 'first'
-          ? `${slot.label} · 1º`
+          ? `${slot.label} · 1º${whoTag}`
           : ing.courseKey === 'second'
-          ? `${slot.label} · 2º`
+          ? `${slot.label} · 2º${whoTag}`
           : ing.courseKey === 'dessert'
           ? `${slot.label} · Postre`
-          : slot.label;
+          : `${slot.label}${whoTag}`;
 
       items.push({
         key,

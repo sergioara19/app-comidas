@@ -3,9 +3,11 @@ import { DAYS, createId, getLocalDateKey } from '../domain/constants.js';
 import {
   DESSERT_PRESETS,
   ensureLunchStructure,
+  getCourseDishes,
   isMultiCourseMeal,
   normalizeCourseObj,
   normalizeDessertObj,
+  packCourseDishes,
 } from '../domain/mealModel.js';
 import { convertToBaseUnit, findBestStockMatch, normalizeName, parseQuantityText } from '../domain/normalizer.js';
 import { syncAdapter } from '../services/syncAdapter.js';
@@ -64,7 +66,7 @@ class AppStore {
 
       normalizedMenu[day.id] = {
         comida,
-        cena: incoming.cena ? { ...incoming.cena } : null,
+        cena: incoming.cena ? packCourseDishes(getCourseDishes(incoming.cena)) : null,
       };
     });
 
@@ -157,9 +159,11 @@ class AppStore {
   }
 
   /**
-   * Actualiza un curso concreto de la Comida ('first' | 'second' | 'dessert').
+   * Actualiza, añade o elimina un plato concreto de la Comida ('first' | 'second' | 'dessert').
+   * - mode = 'replace': reemplaza el plato en `dishIndex` (si `courseData` es null, lo elimina)
+   * - mode = 'add': añade un plato adicional (ej. segundo plato para Niños / Adultos)
    */
-  setLunchCourse(dayId, courseKey, courseData) {
+  setLunchCourse(dayId, courseKey, courseData, { dishIndex = 0, mode = 'replace' } = {}) {
     if (!this.state.menu[dayId]) {
       this.state.menu[dayId] = { comida: null, cena: null };
     }
@@ -173,11 +177,48 @@ class AppStore {
     if (courseKey === 'dessert') {
       current.dessert = courseData ? normalizeDessertObj(courseData) : null;
     } else if (courseKey === 'first' || courseKey === 'second') {
-      current[courseKey] = courseData ? normalizeCourseObj(courseData) : null;
+      const list = getCourseDishes(current[courseKey]);
+      if (mode === 'add' && courseData) {
+        const clean = normalizeCourseObj(courseData);
+        if (clean) list.push(clean);
+      } else if (!courseData) {
+        if (dishIndex >= 0 && dishIndex < list.length) list.splice(dishIndex, 1);
+      } else {
+        const clean = normalizeCourseObj(courseData);
+        if (clean) {
+          if (dishIndex >= 0 && dishIndex < list.length) list[dishIndex] = clean;
+          else list.push(clean);
+        }
+      }
+      current[courseKey] = packCourseDishes(list);
     }
 
     this.state.menu[dayId].comida =
       current.first || current.second || current.dessert ? current : null;
+    this._emit();
+  }
+
+  /**
+   * Actualiza, añade o elimina un plato concreto de la Cena (permite múltiples platos, ej. Adultos/Niños).
+   */
+  setDinnerDish(dayId, dishData, { dishIndex = 0, mode = 'replace' } = {}) {
+    if (!this.state.menu[dayId]) {
+      this.state.menu[dayId] = { comida: null, cena: null };
+    }
+    const list = getCourseDishes(this.state.menu[dayId].cena);
+    if (mode === 'add' && dishData) {
+      const clean = normalizeCourseObj(dishData);
+      if (clean) list.push(clean);
+    } else if (!dishData) {
+      if (dishIndex >= 0 && dishIndex < list.length) list.splice(dishIndex, 1);
+    } else {
+      const clean = normalizeCourseObj(dishData);
+      if (clean) {
+        if (dishIndex >= 0 && dishIndex < list.length) list[dishIndex] = clean;
+        else list.push(clean);
+      }
+    }
+    this.state.menu[dayId].cena = packCourseDishes(list);
     this._emit();
   }
 
@@ -201,10 +242,15 @@ class AppStore {
       });
     }
 
+    const seenTargets = new Set();
+
     parsedMeals.forEach(({ dayId, slotId, courseKey, meal }) => {
       if (!this.state.menu[dayId]) {
         this.state.menu[dayId] = { comida: null, cena: null };
       }
+      const targetSig = `${dayId}|${slotId}|${courseKey || 'root'}`;
+      const isAdditionalInSameImport = seenTargets.has(targetSig);
+      seenTargets.add(targetSig);
 
       if (slotId === 'comida') {
         if (courseKey === 'first' || courseKey === 'second') {
@@ -214,7 +260,16 @@ class AppStore {
             second: null,
             dessert: normalizeDessertObj({ kind: 'fruta', name: 'Fruta de temporada' }),
           };
-          current[courseKey] = normalizeCourseObj(meal);
+          const clean = normalizeCourseObj(meal);
+          if (clean) {
+            if (isAdditionalInSameImport) {
+              const list = getCourseDishes(current[courseKey]);
+              list.push(clean);
+              current[courseKey] = packCourseDishes(list);
+            } else {
+              current[courseKey] = clean;
+            }
+          }
           this.state.menu[dayId].comida = current;
         } else if (courseKey === 'dessert') {
           const current = ensureLunchStructure(this.state.menu[dayId].comida) || {
@@ -228,7 +283,6 @@ class AppStore {
         } else if (isMultiCourseMeal(meal)) {
           this.state.menu[dayId].comida = ensureLunchStructure(meal);
         } else {
-          // Entrada simple "Lunes Comida: Plato" -> va a 1º manteniendo 2º/postre si existían o poniendo Fruta
           const current = ensureLunchStructure(this.state.menu[dayId].comida) || {
             id: createId('meal'),
             first: null,
@@ -239,10 +293,16 @@ class AppStore {
           this.state.menu[dayId].comida = current;
         }
       } else {
-        const normalized = normalizeCourseObj(meal);
-        this.state.menu[dayId][slotId] = normalized
-          ? { id: createId('meal'), ...normalized }
-          : null;
+        const clean = normalizeCourseObj(meal);
+        if (clean) {
+          if (isAdditionalInSameImport) {
+            const list = getCourseDishes(this.state.menu[dayId][slotId]);
+            list.push(clean);
+            this.state.menu[dayId][slotId] = packCourseDishes(list);
+          } else {
+            this.state.menu[dayId][slotId] = clean;
+          }
+        }
       }
     });
     this._emit();
