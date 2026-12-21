@@ -7,7 +7,7 @@ import { renderFridgeView } from './ui/views/fridgeView.js';
 import { renderMenuView } from './ui/views/menuView.js';
 import { renderRecipesView } from './ui/views/recipesView.js';
 import { openSettingsSheet } from './ui/views/settingsSheet.js';
-import { renderShoppingView } from './ui/views/shoppingView.js';
+import { openListonicImportSheet, renderShoppingView } from './ui/views/shoppingView.js';
 import { showToast } from './ui/uiHelpers.js';
 
 const TAB_META = {
@@ -233,7 +233,22 @@ function startDefrostScheduler() {
   });
 }
 
+function handleIncomingShareTarget() {
+  const params = new URLSearchParams(window.location.search);
+  const sharedText = (params.get('share_text') || '').trim();
+  const sharedTitle = (params.get('share_title') || '').trim();
+  const combined = [sharedText, !sharedText ? sharedTitle : ''].filter(Boolean).join('\n').trim();
+  if (!combined) return;
+
+  // Limpiar los parámetros de la URL para que al recargar no vuelva a abrirse el diálogo
+  history.replaceState(null, '', `${window.location.pathname}#compra`);
+  uiState.activeTab = 'compra';
+  renderApp(true);
+  openListonicImportSheet(store, combined);
+}
+
 setupGlobalEvents();
 registerServiceWorker();
 renderApp(true);
+handleIncomingShareTarget();
 startDefrostScheduler();

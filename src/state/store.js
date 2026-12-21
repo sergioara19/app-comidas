@@ -91,6 +91,7 @@ class AppStore {
       shoppingManualItems: Array.isArray(parsed.shoppingManualItems) ? parsed.shoppingManualItems : [],
       shoppingCheckedAuto: parsed.shoppingCheckedAuto || {},
       shoppingDismissedAuto: parsed.shoppingDismissedAuto || {},
+      purchaseHistory: Array.isArray(parsed.purchaseHistory) ? parsed.purchaseHistory : [],
     };
   }
 
@@ -428,37 +429,19 @@ class AppStore {
   }
 
   restockCheckedItems(autoItems = []) {
-    let movedCount = 0;
+    const boughtLog = [];
 
     autoItems.forEach((item) => {
       if (!this.state.shoppingCheckedAuto[item.key]) return;
       const existing = findBestStockMatch(item.name, this.state.inventory);
       const parsed = parseQuantityText(item.qtyLabel || '1 ud');
-      if (existing) {
-        const addAmt = parsed.num > 0 ? parsed.num : 1;
-        const stockBase = convertToBaseUnit(existing.qty, existing.unit);
-        const addBase = convertToBaseUnit(addAmt, parsed.unit);
-        if (stockBase.dim === addBase.dim && stockBase.dim !== 'count') {
-          const totalBase = stockBase.value + addBase.value;
-          const u = existing.unit.toLowerCase().trim();
-          existing.qty = (u === 'kg' || u === 'l') ? Math.round((totalBase / 1000) * 100) / 100 : Math.round(totalBase);
-        } else {
-          existing.qty = Math.max(existing.qty + addAmt, (existing.lowThreshold || 1) + 1);
-        }
-        existing.status = 'disponible';
-      } else {
-        this.state.inventory.unshift({
-          id: createId('inv'),
-          name: item.name,
-          location: item.frozen ? 'congelador' : 'nevera',
-          qty: Math.max(1, parsed.num || 1),
-          unit: parsed.unit || 'uds',
-          status: 'disponible',
-          lowThreshold: 1,
-        });
-      }
+      const qtyVal = Math.max(1, parsed.num || 1);
+      const unitVal = parsed.unit || 'uds';
+      const loc = existing ? existing.location : item.frozen ? 'congelador' : 'nevera';
+
+      this._upsertStockPurchase(item.name, qtyVal, unitVal, loc);
+      boughtLog.push({ name: existing ? existing.name : item.name, qty: qtyVal, unit: unitVal, location: loc });
       delete this.state.shoppingCheckedAuto[item.key];
-      movedCount += 1;
     });
 
     const remainingManual = [];
@@ -469,26 +452,113 @@ class AppStore {
       }
       const existing = findBestStockMatch(item.name, this.state.inventory);
       const parsed = parseQuantityText(item.qty || '1 ud');
-      if (existing) {
-        existing.qty = Math.max(existing.qty + (parsed.num || 1), (existing.lowThreshold || 1) + 1);
-        existing.status = 'disponible';
-      } else {
-        this.state.inventory.unshift({
-          id: createId('inv'),
-          name: item.name,
-          location: item.location || 'nevera',
-          qty: Math.max(1, parsed.num || 1),
-          unit: parsed.unit || 'uds',
-          status: 'disponible',
-          lowThreshold: 1,
-        });
-      }
-      movedCount += 1;
+      const qtyVal = Math.max(1, parsed.num || 1);
+      const unitVal = parsed.unit || 'uds';
+      const loc = existing ? existing.location : item.location || 'nevera';
+
+      this._upsertStockPurchase(item.name, qtyVal, unitVal, loc);
+      boughtLog.push({ name: existing ? existing.name : item.name, qty: qtyVal, unit: unitVal, location: loc });
     });
     this.state.shoppingManualItems = remainingManual;
 
-    if (movedCount > 0) this._emit();
-    return movedCount;
+    if (boughtLog.length > 0) {
+      this._recordPurchaseHistory(boughtLog, 'app');
+      this._emit();
+    }
+    return boughtLog.length;
+  }
+
+  /**
+   * Importa una compra realizada desde Listonic:
+   * - Actualiza el stock en Nevera / Congelador / Despensa
+   * - Limpia coincidencias de la lista de la compra
+   * - Registra la compra en el historial semanal (purchaseHistory)
+   */
+  importPurchaseFromListonic(items = [], { updateInventory = true, clearFromShopping = true } = {}) {
+    const valid = items.filter((i) => i && String(i.name || '').trim());
+    if (!valid.length) return 0;
+
+    const boughtLog = [];
+
+    valid.forEach((item) => {
+      const name = String(item.name).trim();
+      const qtyVal = Math.max(0.1, Number(item.qty) || 1);
+      const unitVal = String(item.unit || 'uds').trim();
+      const loc = item.location || 'nevera';
+
+      if (updateInventory) {
+        this._upsertStockPurchase(name, qtyVal, unitVal, loc);
+      }
+
+      if (clearFromShopping) {
+        const norm = normalizeName(name);
+        delete this.state.shoppingCheckedAuto[norm];
+        this.state.shoppingManualItems = this.state.shoppingManualItems.filter(
+          (m) => normalizeName(m.name) !== norm
+        );
+      }
+
+      boughtLog.push({ name, qty: qtyVal, unit: unitVal, location: loc });
+    });
+
+    this._recordPurchaseHistory(boughtLog, 'listonic');
+    this._emit();
+    return boughtLog.length;
+  }
+
+  _upsertStockPurchase(name, addAmt, unitVal, location) {
+    const existing = findBestStockMatch(name, this.state.inventory);
+    if (existing) {
+      const stockBase = convertToBaseUnit(existing.qty, existing.unit);
+      const addBase = convertToBaseUnit(addAmt, unitVal);
+      if (stockBase.dim === addBase.dim && stockBase.dim !== 'count') {
+        const totalBase = stockBase.value + addBase.value;
+        const u = existing.unit.toLowerCase().trim();
+        existing.qty =
+          u === 'kg' || u === 'l'
+            ? Math.round((totalBase / 1000) * 100) / 100
+            : Math.round(totalBase);
+      } else {
+        existing.qty = Math.max(
+          Math.round((existing.qty + addAmt) * 100) / 100,
+          (existing.lowThreshold || 1) + 1
+        );
+      }
+      existing.status = 'disponible';
+      if (location) existing.location = location;
+    } else {
+      this.state.inventory.unshift({
+        id: createId('inv'),
+        name,
+        location: location || 'nevera',
+        qty: Math.round(addAmt * 100) / 100,
+        unit: unitVal || 'uds',
+        status: 'disponible',
+        lowThreshold: 1,
+      });
+    }
+  }
+
+  _recordPurchaseHistory(items, source = 'listonic') {
+    if (!Array.isArray(this.state.purchaseHistory)) {
+      this.state.purchaseHistory = [];
+    }
+    this.state.purchaseHistory.unshift({
+      id: createId('buy'),
+      dateKey: getLocalDateKey(),
+      createdAt: new Date().toISOString(),
+      source,
+      items,
+    });
+    // Conservar las últimas 60 compras semanales
+    if (this.state.purchaseHistory.length > 60) {
+      this.state.purchaseHistory = this.state.purchaseHistory.slice(0, 60);
+    }
+  }
+
+  deletePurchaseHistoryEntry(id) {
+    this.state.purchaseHistory = (this.state.purchaseHistory || []).filter((e) => e.id !== id);
+    this._emit();
   }
 
   // -------------------- AJUSTES Y BACKUP --------------------

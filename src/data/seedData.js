@@ -354,6 +354,7 @@ export function createSeedState() {
     ],
     shoppingCheckedAuto: {},
     shoppingDismissedAuto: {},
+    purchaseHistory: [],
   };
 }
 

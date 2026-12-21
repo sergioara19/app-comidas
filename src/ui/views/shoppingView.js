@@ -1,11 +1,53 @@
-import { DAYS } from '../../domain/constants.js';
+import { DAYS, LOCATIONS } from '../../domain/constants.js';
+import { LISTONIC_SAMPLE_TEXT, parseListonicText } from '../../domain/listonicImporter.js';
+import { formatQuantity, normalizeName } from '../../domain/normalizer.js';
 import {
   buildListonicText,
   computePredictiveShoppingList,
   copyToClipboard,
   shareToListonic,
 } from '../../domain/shoppingEngine.js';
-import { escapeHtml, showToast } from '../uiHelpers.js';
+import { escapeHtml, openSheet, showToast } from '../uiHelpers.js';
+
+const LOC_ICON = {
+  nevera: '🧊',
+  congelador: '❄️',
+  despensa: '🥫',
+};
+
+const LOC_LABEL = {
+  nevera: 'Nevera',
+  congelador: 'Congelador',
+  despensa: 'Despensa',
+};
+
+function formatDateEs(dateKey = '') {
+  if (!dateKey) return '';
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3) return dateKey;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  try {
+    return d.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric', month: 'short' });
+  } catch {
+    return dateKey;
+  }
+}
+
+function getFrequentBoughtItems(history = []) {
+  const counts = new Map();
+  history.forEach((entry) => {
+    (entry.items || []).forEach((item) => {
+      const key = normalizeName(item.name);
+      if (!key) return;
+      const prev = counts.get(key) || { name: item.name, count: 0, location: item.location || 'nevera', qty: formatQuantity(item.qty || 1, item.unit || 'ud') };
+      prev.count += 1;
+      counts.set(key, prev);
+    });
+  });
+  return Array.from(counts.values())
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'es'))
+    .slice(0, 10);
+}
 
 export function renderShoppingView(container, { store, uiState }) {
   const state = store.getState();
@@ -15,6 +57,8 @@ export function renderShoppingView(container, { store, uiState }) {
   const prediction = computePredictiveShoppingList(state, uiState.selectedShopCycleDayId);
   const { cycles, activeCycle, upcomingCycle, autoItems, dismissedCount, coveredOkCount } = prediction;
   const manualItems = state.shoppingManualItems || [];
+  const history = state.purchaseHistory || [];
+  const frequentItems = getFrequentBoughtItems(history);
 
   const pendingAuto = autoItems.filter((i) => !i.checked).length;
   const pendingManual = manualItems.filter((i) => !i.checked).length;
@@ -90,13 +134,13 @@ export function renderShoppingView(container, { store, uiState }) {
       </div>
     </section>
 
-    <!-- Exportación / Compartir a Listonic -->
+    <!-- Sincronización bidireccional con Listonic -->
     <section class="listonic-card">
       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
         <div>
-          <strong style="font-size:14.5px; color:var(--ok);">📲 Exportar a Listonic</strong>
+          <strong style="font-size:14.5px; color:var(--ok);">📲 Conectar con Listonic</strong>
           <div style="font-size:12px; color:#2b5c47;">
-            ${totalPending} producto${totalPending === 1 ? '' : 's'} pendiente${totalPending === 1 ? '' : 's'} en formato limpio (1 por línea)
+            ${totalPending} producto${totalPending === 1 ? '' : 's'} pendiente${totalPending === 1 ? '' : 's'} para enviar · o importa lo comprado
           </div>
         </div>
         <label style="display:flex; align-items:center; gap:5px; font-size:12px; font-weight:600; color:#2b5c47; cursor:pointer;">
@@ -107,12 +151,16 @@ export function renderShoppingView(container, { store, uiState }) {
 
       <div class="btn-row">
         <button type="button" class="btn btn--ok btn--sm" data-action="share-listonic" ${totalPending === 0 ? 'disabled' : ''}>
-          📤 Enviar / Compartir a Listonic
+          📤 Enviar a Listonic
         </button>
         <button type="button" class="btn btn--soft-ok btn--sm" data-action="copy-listonic" ${totalPending === 0 ? 'disabled' : ''}>
           📋 Copiar texto
         </button>
       </div>
+
+      <button type="button" class="btn btn--soft-brand btn--sm btn--block" data-action="open-import-listonic" style="background:rgba(255,255,255,0.92);">
+        📥 Importar compra hecha en Listonic (sumar a stock)
+      </button>
 
       ${
         totalPending > 0
@@ -130,7 +178,7 @@ export function renderShoppingView(container, { store, uiState }) {
       totalChecked > 0
         ? `
       <button type="button" class="btn btn--primary btn--block" data-action="restock-checked">
-        ✅ Guardar ${totalChecked} comprado${totalChecked > 1 ? 's' : ''} en Nevera / Despensa
+        ✅ Guardar ${totalChecked} comprado${totalChecked > 1 ? 's' : ''} en stock e historial
       </button>
     `
         : ''
@@ -248,6 +296,89 @@ export function renderShoppingView(container, { store, uiState }) {
         }
       </div>
     </section>
+
+    <!-- Historial de compras semanales -->
+    <section class="card">
+      <div class="section-head">
+        <h2 class="section-title">🧾 Historial de compras (${history.length})</h2>
+        <button type="button" class="btn btn--xs btn--soft-brand" data-action="open-import-listonic">+ Importar Listonic</button>
+      </div>
+
+      ${
+        frequentItems.length
+          ? `
+        <div style="margin-bottom:10px;">
+          <div style="font-size:12px; font-weight:700; color:var(--text-secondary); margin-bottom:6px;">
+            Tus compras habituales (toca para añadir a la lista):
+          </div>
+          <div class="chip-list">
+            ${frequentItems
+              .map(
+                (f) => `
+              <button
+                type="button"
+                class="chip chip--ok"
+                data-action="readd-frequent"
+                data-name="${escapeHtml(f.name)}"
+                data-qty="${escapeHtml(f.qty)}"
+                data-loc="${escapeHtml(f.location)}"
+              >
+                + ${escapeHtml(f.name)} <span style="opacity:0.75;">×${f.count}</span>
+              </button>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+      `
+          : ''
+      }
+
+      ${
+        history.length
+          ? `
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          ${history
+            .slice(0, 12)
+            .map(
+              (entry) => `
+            <details class="card card--soft" style="padding:10px 11px;">
+              <summary style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:8px; list-style:none;">
+                <div>
+                  <strong style="font-size:13.5px; text-transform:capitalize;">${escapeHtml(formatDateEs(entry.dateKey))}</strong>
+                  <span style="font-size:12px; color:var(--text-secondary);"> · ${(entry.items || []).length} productos</span>
+                </div>
+                <div style="display:flex; align-items:center; gap:6px;">
+                  <span class="chip ${entry.source === 'listonic' ? 'chip--ok' : 'chip--brand'}" style="font-size:10.5px; padding:2px 7px;">
+                    ${entry.source === 'listonic' ? '📲 Listonic' : '🛒 MesaViva'}
+                  </span>
+                  <button type="button" class="icon-btn icon-btn--sm" data-action="delete-history" data-id="${entry.id}" title="Borrar registro" aria-label="Borrar registro">✕</button>
+                </div>
+              </summary>
+              <div class="chip-list" style="margin-top:8px;">
+                ${(entry.items || [])
+                  .map(
+                    (it) => `
+                  <span class="chip" style="font-size:11.5px;">
+                    ${LOC_ICON[it.location] || '🧊'} ${escapeHtml(it.name)} (${escapeHtml(formatQuantity(it.qty || 1, it.unit || 'ud'))})
+                  </span>
+                `
+                  )
+                  .join('')}
+              </div>
+            </details>
+          `
+            )
+            .join('')}
+        </div>
+      `
+          : `
+        <p style="margin:0; font-size:12.5px; color:var(--text-secondary); line-height:1.45;">
+          Aún no hay compras guardadas. Al volver del súper, pega o comparte aquí tu lista de <strong>Listonic</strong> para actualizar tu stock y llevar el historial semanal.
+        </p>
+      `
+      }
+    </section>
   `;
 
   bindShoppingEvents(container, { store, uiState, autoItems, listonicText, activeCycle });
@@ -317,7 +448,7 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
 
     if (action === 'restock-checked') {
       const moved = store.restockCheckedItems(autoItems);
-      showToast(`${moved} producto${moved > 1 ? 's' : ''} guardado${moved > 1 ? 's' : ''} en tu inventario`, 'ok');
+      showToast(`${moved} producto${moved > 1 ? 's' : ''} guardado${moved > 1 ? 's' : ''} en stock e historial`, 'ok');
       return;
     }
 
@@ -334,6 +465,227 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
     if (action === 'share-listonic') {
       const res = await shareToListonic(listonicText, `Compra del ${activeCycle.shopDayLabel}`);
       showToast(res.message, res.method === 'empty' ? 'warn' : 'ok', 3400);
+      return;
     }
+
+    if (action === 'open-import-listonic') {
+      openListonicImportSheet(store, '');
+      return;
+    }
+
+    if (action === 'readd-frequent') {
+      store.addManualShoppingItem(btn.dataset.name, btn.dataset.qty || '1 ud', btn.dataset.loc || 'nevera');
+      showToast(`"${btn.dataset.name}" añadido a la lista de compra`, 'ok');
+      return;
+    }
+
+    if (action === 'delete-history') {
+      e.preventDefault();
+      e.stopPropagation();
+      store.deletePurchaseHistoryEntry(btn.dataset.id);
+      showToast('Registro eliminado del historial');
+    }
+  });
+}
+
+/**
+ * Hoja inferior para importar una lista comprada en Listonic (pegada o recibida por Share Target)
+ * y guardar automáticamente en Nevera / Congelador / Despensa + Historial semanal.
+ */
+export function openListonicImportSheet(store, initialText = '') {
+  let draftItems = [];
+
+  openSheet({
+    title: '📥 Importar compra de Listonic',
+    contentHtml: `
+      <p class="helper-note" style="margin:0;">
+        En <strong>Listonic</strong>, toca <em>Compartir lista</em> → elige <strong>MesaViva</strong> (en Android instalada) o copia el texto y pégalo aquí. Clasificamos cada producto automáticamente en Nevera, Congelador o Despensa y lo guardamos en tu historial semanal.
+      </p>
+
+      <div class="btn-row">
+        <button type="button" id="btn-paste-listonic" class="btn btn--xs btn--soft-ok">📋 Pegar portapapeles</button>
+        <button type="button" id="btn-sample-listonic" class="btn btn--xs btn--soft">✨ Cargar ejemplo Listonic</button>
+      </div>
+
+      <div class="field">
+        <label for="listonic-import-text">Lista copiada de Listonic</label>
+        <textarea id="listonic-import-text" class="textarea" placeholder="Pega aquí tu lista de Listonic (1 producto por línea, con o sin categorías/cantidades)...">${escapeHtml(initialText)}</textarea>
+      </div>
+
+      <div id="listonic-review-wrap" style="display:flex; flex-direction:column; gap:8px;"></div>
+
+      <label style="display:flex; align-items:center; gap:9px; font-size:13px; font-weight:650; cursor:pointer;">
+        <input id="chk-listonic-update-stock" type="checkbox" checked style="width:18px; height:18px; accent-color:var(--ok);" />
+        Sumar cantidades y poner como Disponible en stock
+      </label>
+
+      <button type="button" id="btn-save-listonic-import" class="btn btn--ok btn--block" disabled>
+        ✅ Guardar compra en stock e historial
+      </button>
+    `,
+    onMount: (body, close) => {
+      const textarea = body.querySelector('#listonic-import-text');
+      const reviewWrap = body.querySelector('#listonic-review-wrap');
+      const saveBtn = body.querySelector('#btn-save-listonic-import');
+      const updateStockChk = body.querySelector('#chk-listonic-update-stock');
+      const pasteBtn = body.querySelector('#btn-paste-listonic');
+      const sampleBtn = body.querySelector('#btn-sample-listonic');
+
+      const locOrder = LOCATIONS.map((l) => l.id);
+
+      const renderReview = () => {
+        const selectedCount = draftItems.filter((i) => i.selected).length;
+        saveBtn.disabled = selectedCount === 0;
+        saveBtn.textContent =
+          selectedCount > 0
+            ? `✅ Guardar ${selectedCount} producto${selectedCount > 1 ? 's' : ''} en stock e historial`
+            : '✅ Guardar compra en stock e historial';
+
+        if (!draftItems.length) {
+          reviewWrap.innerHTML =
+            '<div class="card card--soft" style="font-size:12.5px; color:var(--text-secondary);">Pega tu lista arriba para revisar los productos detectados antes de guardar.</div>';
+          return;
+        }
+
+        reviewWrap.innerHTML = `
+          <div style="display:flex; align-items:center; justify-content:space-between; font-size:12.5px; font-weight:700; color:var(--ok);">
+            <span>✓ ${draftItems.length} productos detectados (toca la ubicación para cambiarla)</span>
+            <button type="button" class="btn btn--xs btn--soft" data-li-action="toggle-all">
+              ${selectedCount === draftItems.length ? 'Desmarcar' : 'Marcar todos'}
+            </button>
+          </div>
+          ${draftItems
+            .map(
+              (item, idx) => `
+            <div class="stock-row" style="padding:9px 10px; ${item.selected ? '' : 'opacity:0.55;'}">
+              <input type="checkbox" data-li-check="${idx}" ${item.selected ? 'checked' : ''} style="width:19px; height:19px; accent-color:var(--ok); flex-shrink:0;" />
+              <div class="stock-row__info">
+                <div class="stock-row__name" style="font-size:13.5px;">${escapeHtml(item.name)}</div>
+                <div class="stock-row__sub">
+                  <button
+                    type="button"
+                    class="chip ${item.location === 'congelador' ? 'chip--ice' : item.location === 'despensa' ? 'chip--warn' : 'chip--ok'}"
+                    data-li-action="cycle-loc"
+                    data-idx="${idx}"
+                    style="font-size:11px; padding:2px 8px;"
+                  >
+                    ${LOC_ICON[item.location]} ${LOC_LABEL[item.location]}
+                  </button>
+                  <span style="font-size:11px; color:var(--text-muted);">
+                    ${item.existingStockId ? `En stock: ${escapeHtml(item.existingQtyLabel)}` : 'Producto nuevo'}
+                  </span>
+                </div>
+              </div>
+              <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+                <input
+                  type="number"
+                  step="any"
+                  min="0.1"
+                  class="input"
+                  data-li-qty="${idx}"
+                  value="${item.qty}"
+                  style="width:58px; min-height:34px; padding:4px 6px; text-align:center; font-size:13px;"
+                />
+                <span style="font-size:11.5px; color:var(--text-secondary); min-width:28px;">${escapeHtml(item.unit)}</span>
+              </div>
+            </div>
+          `
+            )
+            .join('')}
+        `;
+      };
+
+      const parseFromTextarea = () => {
+        const res = parseListonicText(textarea.value, store.getState().inventory);
+        draftItems = res.items;
+        renderReview();
+      };
+
+      textarea.addEventListener('input', parseFromTextarea);
+
+      pasteBtn.addEventListener('click', async () => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.readText) {
+            const clip = await navigator.clipboard.readText();
+            if (clip) {
+              textarea.value = clip;
+              parseFromTextarea();
+              showToast('Lista pegada desde el portapapeles', 'ok');
+              return;
+            }
+          }
+          showToast('Pega el texto directamente en el recuadro', 'warn');
+        } catch {
+          showToast('Mantén pulsado en el recuadro y elige Pegar', 'warn');
+        }
+      });
+
+      sampleBtn.addEventListener('click', () => {
+        textarea.value = LISTONIC_SAMPLE_TEXT;
+        parseFromTextarea();
+      });
+
+      reviewWrap.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-li-action]');
+        if (!btn) return;
+        const action = btn.dataset.liAction;
+
+        if (action === 'toggle-all') {
+          const allChecked = draftItems.every((i) => i.selected);
+          draftItems.forEach((i) => {
+            i.selected = !allChecked;
+          });
+          renderReview();
+          return;
+        }
+
+        if (action === 'cycle-loc') {
+          const idx = Number(btn.dataset.idx);
+          const item = draftItems[idx];
+          if (!item) return;
+          const nextIdx = (locOrder.indexOf(item.location) + 1) % locOrder.length;
+          item.location = locOrder[nextIdx];
+          renderReview();
+        }
+      });
+
+      reviewWrap.addEventListener('change', (e) => {
+        if (e.target.dataset.liCheck !== undefined) {
+          const idx = Number(e.target.dataset.liCheck);
+          if (draftItems[idx]) {
+            draftItems[idx].selected = e.target.checked;
+            renderReview();
+          }
+        }
+        if (e.target.dataset.liQty !== undefined) {
+          const idx = Number(e.target.dataset.liQty);
+          const val = parseFloat(e.target.value);
+          if (draftItems[idx] && Number.isFinite(val) && val > 0) {
+            draftItems[idx].qty = val;
+          }
+        }
+      });
+
+      saveBtn.addEventListener('click', () => {
+        const chosen = draftItems.filter((i) => i.selected);
+        if (!chosen.length) return;
+        const saved = store.importPurchaseFromListonic(chosen, {
+          updateInventory: updateStockChk.checked,
+          clearFromShopping: true,
+        });
+        close();
+        showToast(
+          `¡Compra guardada! ${saved} producto${saved > 1 ? 's' : ''} añadidos a stock e historial`,
+          'ok',
+          3400
+        );
+      });
+
+      if (initialText.trim()) {
+        parseFromTextarea();
+      } else {
+        renderReview();
+      }
+    },
   });
 }
