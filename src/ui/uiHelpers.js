@@ -1,0 +1,145 @@
+import { DAYS, MEAL_SLOTS } from '../domain/constants.js';
+
+export function escapeHtml(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function showToast(message, variant = 'default', durationMs = 2800) {
+  const container = document.getElementById('toast-container');
+  if (!container) return;
+
+  const toast = document.createElement('div');
+  toast.className = `toast ${variant !== 'default' ? `toast--${variant}` : ''}`;
+  toast.textContent = message;
+  container.appendChild(toast);
+
+  window.setTimeout(() => {
+    toast.style.opacity = '0';
+    toast.style.transform = 'translateY(8px)';
+    toast.style.transition = 'opacity 0.2s ease, transform 0.2s ease';
+    window.setTimeout(() => toast.remove(), 220);
+  }, durationMs);
+}
+
+let activeKeyHandler = null;
+
+export function openSheet({ title, contentHtml, onMount }) {
+  const backdrop = document.getElementById('sheet-backdrop');
+  const titleEl = document.getElementById('sheet-title');
+  const bodyEl = document.getElementById('sheet-body');
+  const closeBtn = document.getElementById('sheet-close-btn');
+  if (!backdrop || !titleEl || !bodyEl) return;
+
+  titleEl.textContent = title;
+  bodyEl.innerHTML = contentHtml;
+  backdrop.hidden = false;
+  bodyEl.scrollTop = 0;
+
+  const close = () => closeSheet();
+
+  closeBtn.onclick = close;
+  backdrop.onclick = (e) => {
+    if (e.target === backdrop) close();
+  };
+
+  if (activeKeyHandler) document.removeEventListener('keydown', activeKeyHandler);
+  activeKeyHandler = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  document.addEventListener('keydown', activeKeyHandler);
+
+  if (typeof onMount === 'function') {
+    onMount(bodyEl, close);
+  }
+}
+
+export function closeSheet() {
+  const backdrop = document.getElementById('sheet-backdrop');
+  const bodyEl = document.getElementById('sheet-body');
+  if (backdrop) backdrop.hidden = true;
+  if (bodyEl) bodyEl.innerHTML = '';
+  if (activeKeyHandler) {
+    document.removeEventListener('keydown', activeKeyHandler);
+    activeKeyHandler = null;
+  }
+}
+
+/**
+ * Hoja reutilizable para colocar cualquier receta o variación en 1º de Comida, 2º de Comida o Cena.
+ */
+export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
+  const html = `
+    <div class="card card--soft">
+      <strong>${escapeHtml(recipe.name)}</strong>
+      ${recipe.description ? `<p class="recipe-desc">${escapeHtml(recipe.description)}</p>` : ''}
+    </div>
+    <form id="assign-recipe-form" class="field" style="gap:12px">
+      <div class="form-grid-2">
+        <div class="field">
+          <label for="assign-day">Día de la semana</label>
+          <select id="assign-day" class="select">
+            ${DAYS.map(
+              (d) => `<option value="${d.id}" ${d.id === defaultDayId ? 'selected' : ''}>${d.label}</option>`
+            ).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label for="assign-target">Dónde ponerlo</label>
+          <select id="assign-target" class="select">
+            <option value="comida|first">☀️ Comida · 1º plato</option>
+            <option value="comida|second">☀️ Comida · 2º plato</option>
+            <option value="cena|single">🌙 Cena</option>
+          </select>
+        </div>
+      </div>
+      <div class="helper-note">
+        Se copiarán sus ${recipe.ingredients.length} ingredientes automáticamente al hueco elegido sin borrar el resto de la comida.
+      </div>
+      <button type="submit" class="btn btn--primary btn--block">Guardar en el menú</button>
+    </form>
+  `;
+
+  openSheet({
+    title: 'Añadir receta al menú',
+    contentHtml: html,
+    onMount: (body, close) => {
+      const form = body.querySelector('#assign-recipe-form');
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const dayId = body.querySelector('#assign-day').value;
+        const [slotId, courseKey] = body.querySelector('#assign-target').value.split('|');
+
+        const payload = {
+          name: recipe.name,
+          notes: recipe.description || '',
+          ingredients: (recipe.ingredients || []).map((i) => ({
+            name: i.name,
+            qty: i.qty || 'al gusto',
+            frozen: Boolean(i.frozen),
+          })),
+        };
+
+        if (slotId === 'comida') {
+          store.setLunchCourse(dayId, courseKey, payload);
+        } else {
+          store.setMeal(dayId, 'cena', payload);
+        }
+
+        const dayLabel = DAYS.find((d) => d.id === dayId)?.label || dayId;
+        const targetLabel =
+          slotId === 'comida'
+            ? courseKey === 'first'
+              ? 'Comida (1º)'
+              : 'Comida (2º)'
+            : MEAL_SLOTS[1].label;
+        close();
+        showToast(`"${recipe.name}" añadido al ${dayLabel} · ${targetLabel}`, 'ok');
+      });
+    },
+  });
+}

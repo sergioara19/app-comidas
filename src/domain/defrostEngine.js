@@ -1,0 +1,148 @@
+import { DAYS, MEAL_SLOTS, getDayById, getLocalDateKey, getTomorrowDayId } from './constants.js';
+import { getAllMealIngredients } from './mealModel.js';
+
+/**
+ * Revisa el menú del día siguiente (1º, 2º, Postre de Comida y Cena)
+ * y devuelve todos los ingredientes marcados como Congelado.
+ */
+export function getTomorrowDefrostPlan(state, now = new Date()) {
+  const tomorrowId = getTomorrowDayId(now);
+  const tomorrowDay = getDayById(tomorrowId);
+  const dateKey = getLocalDateKey(now);
+  const doneMap = (state.defrostDoneByDate && state.defrostDoneByDate[dateKey]) || {};
+
+  const dayMenu = state.menu[tomorrowId] || {};
+  const items = [];
+
+  MEAL_SLOTS.forEach((slot) => {
+    const meal = dayMenu[slot.id];
+    if (!meal) return;
+    getAllMealIngredients(meal).forEach((ing) => {
+      if (!ing.frozen) return;
+      const coursePart = ing.courseKey && ing.courseKey !== 'single' ? `|${ing.courseKey}` : '';
+      const key = `${tomorrowId}|${slot.id}${coursePart}|${ing.name.toLowerCase().trim()}`;
+      const slotDesc =
+        ing.courseKey === 'first'
+          ? `${slot.label} · 1º`
+          : ing.courseKey === 'second'
+          ? `${slot.label} · 2º`
+          : ing.courseKey === 'dessert'
+          ? `${slot.label} · Postre`
+          : slot.label;
+
+      items.push({
+        key,
+        name: ing.name,
+        qty: ing.qty || '',
+        mealName: ing.dishName,
+        slotId: slot.id,
+        slotLabel: slotDesc,
+        slotIcon: slot.icon,
+        done: Boolean(doneMap[key]),
+      });
+    });
+  });
+
+  const pendingCount = items.filter((i) => !i.done).length;
+
+  return {
+    dateKey,
+    tomorrowId,
+    tomorrowLabel: tomorrowDay.label,
+    items,
+    pendingCount,
+    allDone: items.length > 0 && pendingCount === 0,
+  };
+}
+
+/**
+ * Comprueba si un día concreto tiene al menos un ingrediente congelado.
+ */
+export function dayHasFrozenIngredients(menu, dayId) {
+  const dayMenu = menu[dayId];
+  if (!dayMenu) return false;
+  return MEAL_SLOTS.some((slot) => {
+    const meal = dayMenu[slot.id];
+    return Boolean(meal && getAllMealIngredients(meal).some((i) => i.frozen));
+  });
+}
+
+/**
+ * Envía una notificación PWA/navegador (vía Service Worker si está activo, o API Notification).
+ */
+export async function sendDefrostNotification(plan, { isTest = false } = {}) {
+  if (!('Notification' in window)) {
+    return { ok: false, reason: 'Este navegador no soporta notificaciones del sistema.' };
+  }
+  if (Notification.permission !== 'granted') {
+    return { ok: false, reason: 'Activa primero el permiso de notificaciones.' };
+  }
+
+  const pending = plan.items.filter((i) => !i.done);
+  const targetList = pending.length > 0 ? pending : plan.items;
+
+  const title = isTest
+    ? `❄️ Prueba de alerta · Sacar hoy para el ${plan.tomorrowLabel}`
+    : `❄️ Recuerda sacar del congelador para mañana (${plan.tomorrowLabel})`;
+
+  const body =
+    targetList.length > 0
+      ? targetList
+          .map((i) => `• ${i.name}${i.qty ? ` (${i.qty})` : ''} — ${i.slotLabel}: ${i.mealName}`)
+          .join('\n')
+      : `Mañana (${plan.tomorrowLabel}) no tienes ingredientes congelados pendientes.`;
+
+  const options = {
+    body,
+    icon: './icons/icon-192.png',
+    badge: './icons/icon-192.png',
+    tag: isTest ? 'mesaviva-defrost-test' : `mesaviva-defrost-${plan.dateKey}`,
+    renotify: isTest,
+    data: { url: './index.html#menu' },
+  };
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(title, options);
+        return { ok: true };
+      }
+    }
+    new Notification(title, options);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, reason: err.message || 'No se pudo mostrar la notificación.' };
+  }
+}
+
+export async function checkScheduledDefrostAlert(store, now = new Date()) {
+  const state = store.getState();
+  if (!state.settings.defrostNotificationsEnabled) return false;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+
+  const plan = getTomorrowDefrostPlan(state, now);
+  if (plan.pendingCount === 0) return false;
+  if (state.lastDefrostNotifiedDate === plan.dateKey) return false;
+
+  const [hh, mm] = String(state.settings.defrostTime || '20:00').split(':').map(Number);
+  const targetMinutes = (Number.isFinite(hh) ? hh : 20) * 60 + (Number.isFinite(mm) ? mm : 0);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+  if (nowMinutes >= targetMinutes) {
+    const res = await sendDefrostNotification(plan, { isTest: false });
+    if (res.ok) {
+      store.markDefrostNotified(plan.dateKey);
+      return true;
+    }
+  }
+  return false;
+}
+
+export function getDayFrozenSummary(menu) {
+  const map = {};
+  DAYS.forEach((d) => {
+    map[d.id] = dayHasFrozenIngredients(menu, d.id);
+  });
+  return map;
+}

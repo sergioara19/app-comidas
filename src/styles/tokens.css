@@ -1,0 +1,70 @@
+/* ==========================================================================
+   MesaViva · Design Tokens (Mobile-First Culinary Theme)
+   ========================================================================== */
+:root {
+  /* Palette - Warm Mediterranean Kitchen */
+  --bg-desktop: #ebe5dc;
+  --bg-app: #f7f4ef;
+  --bg-surface: #ffffff;
+  --bg-surface-soft: #f2ede5;
+  --bg-surface-hover: #ece5da;
+
+  --text-primary: #1f2421;
+  --text-secondary: #5c6660;
+  --text-muted: #848e88;
+
+  --border-subtle: rgba(31, 36, 33, 0.08);
+  --border-strong: rgba(31, 36, 33, 0.16);
+
+  /* Brand Terracotta */
+  --brand: #d95d39;
+  --brand-hover: #c24b29;
+  --brand-soft: #fff0eb;
+  --brand-border: #f8c4b4;
+  --on-brand: #ffffff;
+
+  /* Fresh Olive / Available */
+  --ok: #237a57;
+  --ok-soft: #e6f5ee;
+  --ok-border: #a7dec5;
+
+  /* Glacial Ice / Frozen & Defrost */
+  --ice: #0284c7;
+  --ice-deep: #075985;
+  --ice-soft: #e0f2fe;
+  --ice-border: #7dd3fc;
+
+  /* Amber / Low Stock */
+  --warn: #b45309;
+  --warn-soft: #fef3c7;
+  --warn-border: #fcd34d;
+
+  /* Coral Red / Out of Stock / Danger */
+  --danger: #dc2626;
+  --danger-soft: #fee2e2;
+  --danger-border: #fca5a5;
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+
+  /* Spacing & Radii */
+  --radius-xs: 8px;
+  --radius-sm: 12px;
+  --radius-md: 16px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 3px rgba(31, 36, 33, 0.06);
+  --shadow-card: 0 3px 12px rgba(31, 36, 33, 0.05);
+  --shadow-sheet: 0 -8px 32px rgba(15, 23, 20, 0.18);
+  --shadow-phone: 0 24px 64px rgba(31, 36, 33, 0.16);
+
+  /* Layout metrics */
+  --header-h: 60px;
+  --nav-h: 68px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --max-app-w: 440px;
+}

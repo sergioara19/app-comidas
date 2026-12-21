@@ -1,0 +1,529 @@
+import { createSeedState } from '../data/seedData.js';
+import { DAYS, createId, getLocalDateKey } from '../domain/constants.js';
+import {
+  DESSERT_PRESETS,
+  ensureLunchStructure,
+  isMultiCourseMeal,
+  normalizeCourseObj,
+  normalizeDessertObj,
+} from '../domain/mealModel.js';
+import { convertToBaseUnit, findBestStockMatch, normalizeName, parseQuantityText } from '../domain/normalizer.js';
+import { syncAdapter } from '../services/syncAdapter.js';
+
+const STORAGE_KEY = 'mesaviva_state_v1';
+
+class AppStore {
+  constructor() {
+    this.state = this._load();
+    this.listeners = new Set();
+  }
+
+  _load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        const seed = createSeedState();
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+        return seed;
+      }
+      const parsed = JSON.parse(raw);
+      const migrated = this._mergeWithDefaults(parsed);
+      if ((parsed.version || 1) < 2) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
+      }
+      return migrated;
+    } catch (err) {
+      console.warn('Error cargando estado local, restaurando datos iniciales:', err);
+      const seed = createSeedState();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+      return seed;
+    }
+  }
+
+  _mergeWithDefaults(parsed) {
+    const base = createSeedState();
+    const rawMenu = parsed.menu ? { ...base.menu, ...parsed.menu } : base.menu;
+    const isV1 = !parsed.version || parsed.version < 2;
+
+    const normalizedMenu = {};
+    DAYS.forEach((day) => {
+      const incoming = rawMenu[day.id] || {};
+      const seedDay = base.menu[day.id];
+      let comida = incoming.comida ?? null;
+
+      if (comida && !isMultiCourseMeal(comida)) {
+        // Si es v1 y coincide con los IDs demo antiguos, actualizamos al demo v2 completo (1º + 2º + Postre)
+        if (isV1 && seedDay && comida.id && comida.id === seedDay.comida?.id) {
+          comida = seedDay.comida;
+        } else {
+          comida = ensureLunchStructure(comida);
+        }
+      } else if (comida) {
+        comida = ensureLunchStructure(comida);
+      }
+
+      normalizedMenu[day.id] = {
+        comida,
+        cena: incoming.cena ? { ...incoming.cena } : null,
+      };
+    });
+
+    // Asegurar frutas en el inventario si migramos desde v1
+    let inventory = Array.isArray(parsed.inventory) ? [...parsed.inventory] : base.inventory;
+    if (isV1) {
+      ['Manzanas', 'Plátanos', 'Naranjas'].forEach((fruitName) => {
+        if (!findBestStockMatch(fruitName, inventory)) {
+          const seedFruit = base.inventory.find((i) => i.name === fruitName);
+          if (seedFruit) inventory.push({ ...seedFruit });
+        }
+      });
+    }
+
+    return {
+      ...base,
+      ...parsed,
+      version: 2,
+      settings: { ...base.settings, ...(parsed.settings || {}) },
+      menu: normalizedMenu,
+      inventory,
+      defrostDoneByDate: parsed.defrostDoneByDate || {},
+      cookedLog: parsed.cookedLog || {},
+      shoppingManualItems: Array.isArray(parsed.shoppingManualItems) ? parsed.shoppingManualItems : [],
+      shoppingCheckedAuto: parsed.shoppingCheckedAuto || {},
+      shoppingDismissedAuto: parsed.shoppingDismissedAuto || {},
+    };
+  }
+
+  _persist() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      syncAdapter.scheduleSync(this.state);
+    } catch (err) {
+      console.error('No se pudo guardar en LocalStorage:', err);
+    }
+  }
+
+  getState() {
+    return this.state;
+  }
+
+  subscribe(listener) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  _emit() {
+    this._persist();
+    this.listeners.forEach((fn) => fn(this.state));
+  }
+
+  // -------------------- MENÚ --------------------
+
+  /**
+   * Guarda una comida completa (first, second, dessert) o una cena (name, notes, ingredients).
+   */
+  setMeal(dayId, slotId, mealData) {
+    if (!this.state.menu[dayId]) {
+      this.state.menu[dayId] = { comida: null, cena: null };
+    }
+
+    if (!mealData) {
+      this.state.menu[dayId][slotId] = null;
+      this._emit();
+      return;
+    }
+
+    if (slotId === 'comida') {
+      if (isMultiCourseMeal(mealData)) {
+        this.state.menu[dayId].comida = ensureLunchStructure({
+          id: mealData.id || createId('meal'),
+          first: mealData.first,
+          second: mealData.second,
+          dessert: mealData.dessert,
+        });
+      } else {
+        // Si se pasa un plato suelto a comida sin especificar curso, va a 1º conservando 2º y postre
+        this.setLunchCourse(dayId, 'first', mealData);
+        return;
+      }
+    } else {
+      const normalized = normalizeCourseObj(mealData);
+      this.state.menu[dayId][slotId] = normalized
+        ? { id: mealData.id || createId('meal'), ...normalized }
+        : null;
+    }
+    this._emit();
+  }
+
+  /**
+   * Actualiza un curso concreto de la Comida ('first' | 'second' | 'dessert').
+   */
+  setLunchCourse(dayId, courseKey, courseData) {
+    if (!this.state.menu[dayId]) {
+      this.state.menu[dayId] = { comida: null, cena: null };
+    }
+    const current = ensureLunchStructure(this.state.menu[dayId].comida) || {
+      id: createId('meal'),
+      first: null,
+      second: null,
+      dessert: normalizeDessertObj({ kind: 'fruta', name: 'Fruta de temporada' }),
+    };
+
+    if (courseKey === 'dessert') {
+      current.dessert = courseData ? normalizeDessertObj(courseData) : null;
+    } else if (courseKey === 'first' || courseKey === 'second') {
+      current[courseKey] = courseData ? normalizeCourseObj(courseData) : null;
+    }
+
+    this.state.menu[dayId].comida =
+      current.first || current.second || current.dessert ? current : null;
+    this._emit();
+  }
+
+  /**
+   * Cambio rápido en 1 toque del postre de una comida: Fruta <-> Yogures.
+   */
+  quickSetLunchDessertKind(dayId, kind) {
+    const preset = DESSERT_PRESETS[kind];
+    if (!preset) return;
+    this.setLunchCourse(dayId, 'dessert', {
+      kind: preset.kind,
+      name: preset.defaultName,
+      ingredients: preset.defaultIngredient ? [{ ...preset.defaultIngredient }] : [],
+    });
+  }
+
+  importMeals(parsedMeals, mode = 'merge') {
+    if (mode === 'replace') {
+      Object.keys(this.state.menu).forEach((dayId) => {
+        this.state.menu[dayId] = { comida: null, cena: null };
+      });
+    }
+
+    parsedMeals.forEach(({ dayId, slotId, courseKey, meal }) => {
+      if (!this.state.menu[dayId]) {
+        this.state.menu[dayId] = { comida: null, cena: null };
+      }
+
+      if (slotId === 'comida') {
+        if (courseKey === 'first' || courseKey === 'second') {
+          const current = ensureLunchStructure(this.state.menu[dayId].comida) || {
+            id: createId('meal'),
+            first: null,
+            second: null,
+            dessert: normalizeDessertObj({ kind: 'fruta', name: 'Fruta de temporada' }),
+          };
+          current[courseKey] = normalizeCourseObj(meal);
+          this.state.menu[dayId].comida = current;
+        } else if (courseKey === 'dessert') {
+          const current = ensureLunchStructure(this.state.menu[dayId].comida) || {
+            id: createId('meal'),
+            first: null,
+            second: null,
+            dessert: null,
+          };
+          current.dessert = normalizeDessertObj(meal);
+          this.state.menu[dayId].comida = current;
+        } else if (isMultiCourseMeal(meal)) {
+          this.state.menu[dayId].comida = ensureLunchStructure(meal);
+        } else {
+          // Entrada simple "Lunes Comida: Plato" -> va a 1º manteniendo 2º/postre si existían o poniendo Fruta
+          const current = ensureLunchStructure(this.state.menu[dayId].comida) || {
+            id: createId('meal'),
+            first: null,
+            second: null,
+            dessert: normalizeDessertObj({ kind: 'fruta', name: 'Fruta de temporada' }),
+          };
+          current.first = normalizeCourseObj(meal);
+          this.state.menu[dayId].comida = current;
+        }
+      } else {
+        const normalized = normalizeCourseObj(meal);
+        this.state.menu[dayId][slotId] = normalized
+          ? { id: createId('meal'), ...normalized }
+          : null;
+      }
+    });
+    this._emit();
+  }
+
+  // -------------------- DESCONGELACIÓN --------------------
+
+  toggleDefrostItem(itemKey, dateKey = getLocalDateKey()) {
+    if (!this.state.defrostDoneByDate[dateKey]) {
+      this.state.defrostDoneByDate[dateKey] = {};
+    }
+    const current = Boolean(this.state.defrostDoneByDate[dateKey][itemKey]);
+    this.state.defrostDoneByDate[dateKey][itemKey] = !current;
+    this._emit();
+  }
+
+  markDefrostNotified(dateKey = getLocalDateKey()) {
+    this.state.lastDefrostNotifiedDate = dateKey;
+    this._emit();
+  }
+
+  // -------------------- INVENTARIO --------------------
+
+  computeStatusFromQty(qty, lowThreshold = 1) {
+    if (qty <= 0) return 'agotado';
+    if (qty <= lowThreshold) return 'poco';
+    return 'disponible';
+  }
+
+  addInventoryItem(item) {
+    const qty = Math.max(0, Number(item.qty) || 0);
+    const lowThreshold = Math.max(0, Number(item.lowThreshold) || 1);
+    const status = item.status || this.computeStatusFromQty(qty, lowThreshold);
+    this.state.inventory.unshift({
+      id: createId('inv'),
+      name: item.name.trim(),
+      location: item.location || 'nevera',
+      qty,
+      unit: (item.unit || 'uds').trim(),
+      status,
+      lowThreshold,
+    });
+    this._emit();
+  }
+
+  updateInventoryItem(id, patch) {
+    const idx = this.state.inventory.findIndex((i) => i.id === id);
+    if (idx === -1) return;
+    const item = { ...this.state.inventory[idx], ...patch };
+    item.qty = Math.max(0, Number(item.qty) || 0);
+    if (!patch.status && patch.qty !== undefined) {
+      item.status = this.computeStatusFromQty(item.qty, item.lowThreshold ?? 1);
+    }
+    this.state.inventory[idx] = item;
+    this._emit();
+  }
+
+  adjustInventoryQty(id, delta) {
+    const item = this.state.inventory.find((i) => i.id === id);
+    if (!item) return;
+    const step = this._smartStep(item.unit);
+    const nextQty = Math.max(0, Math.round((item.qty + delta * step) * 100) / 100);
+    item.qty = nextQty;
+    item.status = this.computeStatusFromQty(nextQty, item.lowThreshold ?? 1);
+    this._emit();
+  }
+
+  _smartStep(unit = '') {
+    const u = unit.toLowerCase().trim();
+    if (u === 'g' || u === 'gr' || u === 'ml') return 50;
+    if (u === 'kg' || u === 'l') return 0.5;
+    return 1;
+  }
+
+  cycleInventoryStatus(id) {
+    const item = this.state.inventory.find((i) => i.id === id);
+    if (!item) return;
+    const order = ['disponible', 'poco', 'agotado'];
+    const next = order[(order.indexOf(item.status) + 1) % order.length];
+    item.status = next;
+    if (next === 'agotado') {
+      item.qty = 0;
+    } else if (next === 'poco' && item.qty === 0) {
+      item.qty = Math.max(1, item.lowThreshold || 1);
+    } else if (next === 'disponible' && item.qty === 0) {
+      item.qty = Math.max(2, (item.lowThreshold || 1) * 2);
+    }
+    this._emit();
+  }
+
+  deleteInventoryItem(id) {
+    this.state.inventory = this.state.inventory.filter((i) => i.id !== id);
+    this._emit();
+  }
+
+  markMealCooked(dayId, slotId, deductions = [], dateKey = getLocalDateKey()) {
+    deductions.forEach(({ stockId, deductQty, deductUnit }) => {
+      const stock = this.state.inventory.find((i) => i.id === stockId);
+      if (!stock || !deductQty || deductQty <= 0) return;
+
+      const stockBase = convertToBaseUnit(stock.qty, stock.unit);
+      const dedBase = convertToBaseUnit(deductQty, deductUnit || stock.unit);
+
+      let nextQty = stock.qty;
+      if (stockBase.dim === dedBase.dim && stockBase.dim !== 'count') {
+        const remainingBase = Math.max(0, stockBase.value - dedBase.value);
+        const unitNorm = stock.unit.toLowerCase().trim();
+        nextQty = (unitNorm === 'kg' || unitNorm === 'l')
+          ? Math.round((remainingBase / 1000) * 100) / 100
+          : Math.round(remainingBase);
+      } else {
+        nextQty = Math.max(0, Math.round((stock.qty - deductQty) * 100) / 100);
+      }
+
+      stock.qty = nextQty;
+      stock.status = this.computeStatusFromQty(nextQty, stock.lowThreshold ?? 1);
+    });
+
+    if (!this.state.cookedLog[dateKey]) {
+      this.state.cookedLog[dateKey] = {};
+    }
+    this.state.cookedLog[dateKey][`${dayId}|${slotId}`] = true;
+    this._emit();
+  }
+
+  // -------------------- LISTA DE LA COMPRA --------------------
+
+  toggleShoppingDay(dayId) {
+    const set = new Set(this.state.settings.shoppingDays || []);
+    if (set.has(dayId)) {
+      if (set.size > 1) set.delete(dayId);
+    } else {
+      set.add(dayId);
+    }
+    this.state.settings.shoppingDays = Array.from(set);
+    this._emit();
+  }
+
+  addManualShoppingItem(name, qty = '1 ud', location = 'nevera') {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const norm = normalizeName(trimmed);
+    const exists = this.state.shoppingManualItems.find((i) => normalizeName(i.name) === norm);
+    if (exists) {
+      exists.checked = false;
+      if (qty) exists.qty = qty;
+    } else {
+      this.state.shoppingManualItems.unshift({
+        id: createId('shop'),
+        name: trimmed,
+        qty: (qty || '').trim(),
+        checked: false,
+        location,
+      });
+    }
+    this._emit();
+  }
+
+  toggleManualShoppingItem(id) {
+    const item = this.state.shoppingManualItems.find((i) => i.id === id);
+    if (!item) return;
+    item.checked = !item.checked;
+    this._emit();
+  }
+
+  deleteManualShoppingItem(id) {
+    this.state.shoppingManualItems = this.state.shoppingManualItems.filter((i) => i.id !== id);
+    this._emit();
+  }
+
+  toggleAutoShoppingItem(key) {
+    this.state.shoppingCheckedAuto[key] = !this.state.shoppingCheckedAuto[key];
+    this._emit();
+  }
+
+  dismissAutoShoppingItem(key) {
+    this.state.shoppingDismissedAuto[key] = true;
+    this._emit();
+  }
+
+  restoreDismissedAutoItems() {
+    this.state.shoppingDismissedAuto = {};
+    this._emit();
+  }
+
+  restockCheckedItems(autoItems = []) {
+    let movedCount = 0;
+
+    autoItems.forEach((item) => {
+      if (!this.state.shoppingCheckedAuto[item.key]) return;
+      const existing = findBestStockMatch(item.name, this.state.inventory);
+      const parsed = parseQuantityText(item.qtyLabel || '1 ud');
+      if (existing) {
+        const addAmt = parsed.num > 0 ? parsed.num : 1;
+        const stockBase = convertToBaseUnit(existing.qty, existing.unit);
+        const addBase = convertToBaseUnit(addAmt, parsed.unit);
+        if (stockBase.dim === addBase.dim && stockBase.dim !== 'count') {
+          const totalBase = stockBase.value + addBase.value;
+          const u = existing.unit.toLowerCase().trim();
+          existing.qty = (u === 'kg' || u === 'l') ? Math.round((totalBase / 1000) * 100) / 100 : Math.round(totalBase);
+        } else {
+          existing.qty = Math.max(existing.qty + addAmt, (existing.lowThreshold || 1) + 1);
+        }
+        existing.status = 'disponible';
+      } else {
+        this.state.inventory.unshift({
+          id: createId('inv'),
+          name: item.name,
+          location: item.frozen ? 'congelador' : 'nevera',
+          qty: Math.max(1, parsed.num || 1),
+          unit: parsed.unit || 'uds',
+          status: 'disponible',
+          lowThreshold: 1,
+        });
+      }
+      delete this.state.shoppingCheckedAuto[item.key];
+      movedCount += 1;
+    });
+
+    const remainingManual = [];
+    this.state.shoppingManualItems.forEach((item) => {
+      if (!item.checked) {
+        remainingManual.push(item);
+        return;
+      }
+      const existing = findBestStockMatch(item.name, this.state.inventory);
+      const parsed = parseQuantityText(item.qty || '1 ud');
+      if (existing) {
+        existing.qty = Math.max(existing.qty + (parsed.num || 1), (existing.lowThreshold || 1) + 1);
+        existing.status = 'disponible';
+      } else {
+        this.state.inventory.unshift({
+          id: createId('inv'),
+          name: item.name,
+          location: item.location || 'nevera',
+          qty: Math.max(1, parsed.num || 1),
+          unit: parsed.unit || 'uds',
+          status: 'disponible',
+          lowThreshold: 1,
+        });
+      }
+      movedCount += 1;
+    });
+    this.state.shoppingManualItems = remainingManual;
+
+    if (movedCount > 0) this._emit();
+    return movedCount;
+  }
+
+  // -------------------- AJUSTES Y BACKUP --------------------
+
+  updateSettings(patch) {
+    this.state.settings = { ...this.state.settings, ...patch };
+    this._emit();
+  }
+
+  exportBackupJson() {
+    return JSON.stringify(
+      {
+        app: 'MesaViva',
+        exportedAt: new Date().toISOString(),
+        data: this.state,
+      },
+      null,
+      2
+    );
+  }
+
+  importBackupJson(rawText) {
+    const parsed = JSON.parse(rawText);
+    const payload = parsed && parsed.data ? parsed.data : parsed;
+    if (!payload || typeof payload !== 'object' || !payload.menu || !Array.isArray(payload.inventory)) {
+      throw new Error('El archivo JSON no corresponde a una copia válida de MesaViva.');
+    }
+    this.state = this._mergeWithDefaults(payload);
+    this._emit();
+  }
+
+  resetDemoData() {
+    this.state = createSeedState();
+    this._emit();
+  }
+}
+
+export const store = new AppStore();
