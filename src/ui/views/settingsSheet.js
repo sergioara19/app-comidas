@@ -7,6 +7,9 @@ export function openSettingsSheet({ store, deferredInstallPrompt, onClearInstall
   const notifSupported = 'Notification' in window;
   const notifPerm = notifSupported ? Notification.permission : 'unsupported';
 
+  const isStandalone =
+    window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+
   const permLabel =
     notifPerm === 'granted'
       ? '🟢 Permitidas'
@@ -70,16 +73,22 @@ export function openSettingsSheet({ store, deferredInstallPrompt, onClearInstall
 
       <!-- Instalación PWA -->
       <section class="card card--soft" style="display:flex; flex-direction:column; gap:8px;">
-        <strong>📱 Instalar como app en el móvil</strong>
+        <strong>📱 App en tu móvil</strong>
         ${
-          deferredInstallPrompt
-            ? '<button type="button" id="btn-sheet-install" class="btn btn--ok btn--sm btn--block">📲 Instalar MesaViva ahora</button>'
-            : ''
+          isStandalone
+            ? '<div style="font-size:13px; color:var(--ok); font-weight:650;">✅ MesaViva ya está instalada y funcionando como app en este dispositivo.</div>'
+            : `
+          ${
+            deferredInstallPrompt
+              ? '<button type="button" id="btn-sheet-install" class="btn btn--ok btn--sm btn--block">📲 Instalar MesaViva en este dispositivo</button>'
+              : ''
+          }
+          <div style="font-size:12.5px; color:var(--text-secondary); line-height:1.5;">
+            • <strong>Android (Chrome):</strong> menú ⋮ → <em>Añadir a pantalla de inicio</em> → <em>Instalar</em>.<br/>
+            • <strong>iPhone / iPad (Safari):</strong> botón Compartir ⬆️ → <em>Añadir a pantalla de inicio</em>.
+          </div>
+        `
         }
-        <div style="font-size:12.5px; color:var(--text-secondary); line-height:1.5;">
-          • <strong>Android (Chrome):</strong> menú ⋮ → <em>Instalar aplicación</em>.<br/>
-          • <strong>iPhone / iPad (Safari):</strong> botón Compartir ⬆️ → <em>Añadir a pantalla de inicio</em>.
-        </div>
       </section>
 
       <!-- Zona de restablecimiento -->

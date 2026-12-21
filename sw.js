@@ -1,7 +1,7 @@
 /* ==========================================================================
    MesaViva · Service Worker (Offline-First con revalidación sin caché HTTP obsoleta)
    ========================================================================== */
-const CACHE_NAME = 'mesaviva-pwa-v7';
+const CACHE_NAME = 'mesaviva-pwa-v8';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -12,10 +12,10 @@ const APP_SHELL_ASSETS = [
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
-  './src/styles/tokens.css?v=7',
-  './src/styles/base.css?v=7',
-  './src/styles/components.css?v=7',
-  './src/main.js?v=7',
+  './src/styles/tokens.css?v=8',
+  './src/styles/base.css?v=8',
+  './src/styles/components.css?v=8',
+  './src/main.js?v=8',
   './src/data/seedData.js',
   './src/state/store.js',
   './src/domain/constants.js',

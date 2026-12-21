@@ -121,8 +121,6 @@ function renderApp(resetScroll = false) {
       deferredInstallPrompt,
       onClearInstallPrompt: () => {
         deferredInstallPrompt = null;
-        const btn = document.getElementById('btn-install-pwa');
-        if (btn) btn.hidden = true;
       },
     });
 
@@ -166,32 +164,21 @@ function setupGlobalEvents() {
         deferredInstallPrompt,
         onClearInstallPrompt: () => {
           deferredInstallPrompt = null;
-          const btn = document.getElementById('btn-install-pwa');
-          if (btn) btn.hidden = true;
         },
       });
     });
   }
 
-  const installBtn = document.getElementById('btn-install-pwa');
+  // Guardamos el evento de instalación para mostrarlo claramente dentro de Ajustes
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredInstallPrompt = e;
-    if (installBtn) installBtn.hidden = false;
   });
 
-  if (installBtn) {
-    installBtn.addEventListener('click', async () => {
-      if (!deferredInstallPrompt) return;
-      deferredInstallPrompt.prompt();
-      const choice = await deferredInstallPrompt.userChoice;
-      if (choice.outcome === 'accepted') {
-        showToast('¡MesaViva instalada en tu dispositivo!', 'ok');
-      }
-      deferredInstallPrompt = null;
-      installBtn.hidden = true;
-    });
-  }
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    showToast('¡MesaViva instalada en tu dispositivo!', 'ok');
+  });
 
   window.addEventListener('hashchange', () => {
     const tab = resolveInitialTab();
