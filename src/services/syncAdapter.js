@@ -184,10 +184,8 @@ class SyncAdapter {
     }
     const { authMod } = this._sdk;
     const cred = await authMod.createUserWithEmailAndPassword(this._auth, email.trim(), password);
-    // Subir el estado actual de este dispositivo como punto de partida de la familia
-    if (this._getLocalState) {
-      await this.pushAllSections(this._getLocalState());
-    }
+    this.uid = cred.user.uid;
+    this.userEmail = cred.user.email || email.trim();
     return cred.user;
   }
 

@@ -1,16 +1,13 @@
 /**
  * Configuración del proyecto Firebase para la Sincronización Familiar en tiempo real.
- * Se rellena una vez al crear tu proyecto gratuito en https://console.firebase.google.com/
- * (La seguridad la garantizan Firebase Auth + Reglas de Firestore, no ocultar esta config).
+ * Proyecto: mesaviva-familia (Plan Spark gratuito).
+ * La seguridad se aplica en servidor mediante Firebase Authentication + Reglas de Firestore.
  */
-export const FIREBASE_CONFIG = null;
-/* Ejemplo cuando lo conectemos:
 export const FIREBASE_CONFIG = {
-  apiKey: "...",
-  authDomain: "...",
-  projectId: "...",
-  storageBucket: "...",
-  messagingSenderId: "...",
-  appId: "...",
+  apiKey: 'AIzaSyBsEzk9OnTMT2ClOiJ9TX__8M0vhdrHOtM',
+  authDomain: 'mesaviva-familia.firebaseapp.com',
+  projectId: 'mesaviva-familia',
+  storageBucket: 'mesaviva-familia.firebasestorage.app',
+  messagingSenderId: '1058673665454',
+  appId: '1:1058673665454:web:8e15b0d138674e65add43f',
 };
-*/
