@@ -1,5 +1,20 @@
 import { DAYS, MEAL_SLOTS } from '../domain/constants.js';
 import { FOR_WHO_PRESETS } from '../domain/mealModel.js';
+import { getRecipeExternalLinks } from '../domain/recipeEngine.js';
+
+export function normalizeExternalUrl(raw = '') {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const u = new URL(candidate);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    if (!u.hostname.includes('.')) return '';
+    return u.toString();
+  } catch {
+    return '';
+  }
+}
 
 export function escapeHtml(str = '') {
   return String(str)
@@ -75,6 +90,8 @@ export function closeSheet() {
  * (reemplazando o añadiéndola como plato adicional para Adultos / Niños).
  */
 export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
+  const recipeUrl = normalizeExternalUrl(recipe.url || getRecipeExternalLinks(recipe)[0]?.url || '');
+  const ingCount = (recipe.ingredients || []).length;
   const html = `
     <div class="card card--soft">
       <strong>${escapeHtml(recipe.name)}</strong>
@@ -117,7 +134,7 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
       </div>
 
       <div class="helper-note">
-        Se copiarán sus ${recipe.ingredients.length} ingredientes automáticamente al menú semanal.
+        Se copiarán sus ${ingCount} ingredientes${recipeUrl ? ' y el enlace directo 📖 a la receta' : ''} automáticamente al menú semanal.
       </div>
       <button type="submit" class="btn btn--primary btn--block">Guardar en el menú</button>
     </form>
@@ -139,6 +156,7 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
           name: recipe.name,
           forWho,
           notes: recipe.description || '',
+          recipeUrl,
           ingredients: (recipe.ingredients || []).map((i) => ({
             name: i.name,
             qty: i.qty || 'al gusto',

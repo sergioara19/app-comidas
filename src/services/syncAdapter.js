@@ -10,6 +10,7 @@ const SECTION_KEYS = {
   shopping: ['shoppingManualItems', 'shoppingCheckedAuto', 'shoppingDismissedAuto'],
   daily: ['defrostDoneByDate', 'lastDefrostNotifiedDate', 'cookedLog'],
   history: ['purchaseHistory'],
+  recipes: ['customRecipes'],
   settings: ['settings'],
 };
 

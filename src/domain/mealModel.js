@@ -51,6 +51,7 @@ export function normalizeCourseObj(course) {
     name: String(course.name).trim(),
     forWho: String(course.forWho || '').trim(),
     notes: String(course.notes || '').trim(),
+    recipeUrl: String(course.recipeUrl || '').trim(),
     ingredients: Array.isArray(course.ingredients)
       ? course.ingredients
           .filter((i) => i && String(i.name || '').trim())

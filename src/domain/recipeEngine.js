@@ -152,7 +152,7 @@ function buildDynamicTransformations(ingredientNames = [], dishName = '') {
  *  - swaps: propuestas de cambio/toque sobre los ingredientes
  *  - alternatives: recetas distintas aprovechando esos mismos ingredientes
  */
-export function getDishVariations({ dishName = '', ingredients = [] }) {
+export function getDishVariations({ dishName = '', ingredients = [], customRecipes = [] }) {
   const cleanIngs = ingredients
     .map((i) => (typeof i === 'string' ? i.trim() : String(i.name || '').trim()))
     .filter(Boolean);
@@ -188,9 +188,10 @@ export function getDishVariations({ dishName = '', ingredients = [] }) {
     });
   }
 
-  // 2. Buscar recetas alternativas en catálogo + transformaciones dinámicas
+  // 2. Buscar recetas alternativas en catálogo + recetas guardadas + transformaciones dinámicas
   const dishNorm = normalizeName(dishName);
-  const scoredCatalog = RECIPE_CATALOG.map((rec) => {
+  const fullCatalog = [...(customRecipes || []), ...RECIPE_CATALOG];
+  const scoredCatalog = fullCatalog.map((rec) => {
     if (dishNorm && normalizeName(rec.name) === dishNorm) return null;
     const shared = rec.ingredients.filter((ri) =>
       cleanIngs.some((ci) => ingredientsMatch(ci, ri.name))
@@ -522,10 +523,88 @@ DIRECT_RECIPE_LINKS.dyn_crema_especiada = DIRECT_RECIPE_LINKS.rec_crema_especiad
 DIRECT_RECIPE_LINKS.dyn_asado = DIRECT_RECIPE_LINKS.rec_verduras_asadas;
 
 /**
+ * Devuelve un nombre corto y legible de dominio a partir de una URL (ej. "abc.es", "bonviveur.es").
+ */
+export function getHostnameLabel(rawUrl = '') {
+  try {
+    const u = new URL(rawUrl);
+    return u.hostname.replace(/^www\./, '');
+  } catch {
+    return 'Web externa';
+  }
+}
+
+/**
+ * Parsea un bloque de ingredientes pegado desde cualquier web de recetas:
+ * ej.: "- 400 g de pechuga de pollo", "2 patatas medianas", "Caldo de pollo (1 L)", "Merluza (4 uds) [congelado]"
+ */
+export function parsePastedIngredientsBlock(rawText = '') {
+  return String(rawText || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((line) => {
+      let frozen = /\[(congelado|frozen|❄️|c)\]|❄️|\bcongelad[oa]s?\b/i.test(line);
+      let cleaned = line
+        .replace(/^(?:[-•*·▪▸]|\d+[.)])\s+/, '')
+        .replace(/\[(congelado|frozen|❄️|c)\]/gi, '')
+        .replace(/❄️/g, '')
+        .trim();
+
+      let result = { name: cleaned, qty: '', frozen };
+
+      // 1. Formato paréntesis final: "Patatas (3 uds)"
+      const paren = cleaned.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+      if (paren) {
+        result = { name: paren[1].trim(), qty: paren[2].trim(), frozen };
+      } else {
+        // 2. Formato habitual de webs de recetas: "400 g de pechuga de pollo", "2 cucharadas de aceite", "3 zanahorias"
+        const leadUnit = cleaned.match(
+          /^(\d+(?:[.,/]\d+)?)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml|cl|uds?|unidades?|paquetes?|packs?|botes?|bolsas?|latas?|cucharadas?|cdas?\.?|cucharaditas?|cdtas?\.?|dientes?|ramas?|hojas?|pizcas?|chorros?|tazas?|vasos?|rebanadas?|lonchas?|filetes?|lomos?|rodajas?)\s+(?:de\s+)?(.+)$/i
+        );
+        if (leadUnit) {
+          result = {
+            name: leadUnit[3].trim(),
+            qty: `${leadUnit[1]} ${leadUnit[2]}`.trim(),
+            frozen,
+          };
+        } else {
+          const leadNum = cleaned.match(/^(\d+(?:[.,/]\d+)?)\s+([a-zA-ZáéíóúñÁÉÍÓÚÑ].+)$/);
+          if (leadNum) {
+            result = {
+              name: leadNum[2].trim(),
+              qty: `${leadNum[1]} uds`,
+              frozen,
+            };
+          }
+        }
+      }
+
+      if (result.name) {
+        result.name = result.name.charAt(0).toUpperCase() + result.name.slice(1);
+      }
+      return result;
+    })
+    .filter((i) => i.name.length >= 2);
+}
+
+/**
  * Devuelve enlaces DIRECTOS al artículo paso a paso de cada receta
- * (y solo recurre a búsqueda filtrada si en el futuro se añade una receta sin URL directa).
+ * (priorizando la URL guardada por el usuario si es una receta propia).
  */
 export function getRecipeExternalLinks(recipe) {
+  if (recipe && typeof recipe === 'object' && recipe.url) {
+    const host = getHostnameLabel(recipe.url);
+    return [
+      {
+        site: host,
+        short: `Abrir receta (${host})`,
+        url: recipe.url,
+        primary: true,
+      },
+    ];
+  }
+
   const id = typeof recipe === 'object' && recipe ? recipe.id : null;
   if (id && DIRECT_RECIPE_LINKS[id]) {
     return DIRECT_RECIPE_LINKS[id];
@@ -559,16 +638,23 @@ export function getRecipeExternalLinks(recipe) {
 
 /**
  * MODO 2: Cocinar con lo que hay (basado en ingredientes con stock "Disponible").
+ * Incluye tanto el catálogo base como las recetas propias guardadas por la familia.
  */
-export function getRecipesFromStock(inventory = [], { onlyFridge = false } = {}) {
+export function getRecipesFromStock(inventory = [], { onlyFridge = false, customRecipes = [] } = {}) {
   const availablePool = inventory.filter((item) => {
     if (item.status !== 'disponible' || item.qty <= 0) return false;
     if (onlyFridge) return item.location === 'nevera';
     return true;
   });
 
-  // Incluir también "poco" como semi-disponible solo para indicar estado
-  const results = RECIPE_CATALOG.map((rec) => {
+  const allRecipes = [
+    ...(customRecipes || [])
+      .filter((r) => Array.isArray(r.ingredients) && r.ingredients.length > 0)
+      .map((r) => ({ ...r, isCustom: true })),
+    ...RECIPE_CATALOG,
+  ];
+
+  const results = allRecipes.map((rec) => {
     const have = [];
     const low = [];
     const missing = [];
@@ -603,6 +689,7 @@ export function getRecipesFromStock(inventory = [], { onlyFridge = false } = {})
   return results.sort((a, b) => {
     if (a.readyNow !== b.readyNow) return a.readyNow ? -1 : 1;
     if (a.matchPercent !== b.matchPercent) return b.matchPercent - a.matchPercent;
+    if (Boolean(a.isCustom) !== Boolean(b.isCustom)) return a.isCustom ? -1 : 1;
     return a.missing.length - b.missing.length;
   });
 }

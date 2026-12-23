@@ -94,6 +94,7 @@ class AppStore {
       shoppingCheckedAuto: parsed.shoppingCheckedAuto || {},
       shoppingDismissedAuto: parsed.shoppingDismissedAuto || {},
       purchaseHistory: Array.isArray(parsed.purchaseHistory) ? parsed.purchaseHistory : [],
+      customRecipes: Array.isArray(parsed.customRecipes) ? parsed.customRecipes : [],
     };
   }
 
@@ -708,7 +709,61 @@ class AppStore {
 
   deletePurchaseHistoryEntry(id) {
     this.state.purchaseHistory = (this.state.purchaseHistory || []).filter((e) => e.id !== id);
-    this._emit();
+    this._emit(['history']);
+  }
+
+  // -------------------- RECETAS PROPIAS (GUARDADAS DE LA WEB) --------------------
+
+  addCustomRecipe(recipe) {
+    const clean = {
+      id: createId('crec'),
+      name: String(recipe.name || '').trim(),
+      url: String(recipe.url || '').trim(),
+      time: String(recipe.time || '').trim() || '30 min',
+      description: String(recipe.description || '').trim(),
+      ingredients: (recipe.ingredients || [])
+        .filter((i) => i && String(i.name || '').trim())
+        .map((i) => ({
+          name: String(i.name).trim(),
+          qty: String(i.qty || '').trim(),
+          frozen: Boolean(i.frozen),
+        })),
+      createdAt: new Date().toISOString(),
+    };
+    if (!clean.name) return null;
+    if (!Array.isArray(this.state.customRecipes)) this.state.customRecipes = [];
+    this.state.customRecipes.unshift(clean);
+    this._emit(['recipes']);
+    return clean;
+  }
+
+  updateCustomRecipe(id, patch) {
+    if (!Array.isArray(this.state.customRecipes)) return;
+    const idx = this.state.customRecipes.findIndex((r) => r.id === id);
+    if (idx === -1) return;
+    const prev = this.state.customRecipes[idx];
+    this.state.customRecipes[idx] = {
+      ...prev,
+      name: patch.name !== undefined ? String(patch.name).trim() : prev.name,
+      url: patch.url !== undefined ? String(patch.url).trim() : prev.url,
+      time: patch.time !== undefined ? String(patch.time).trim() || '30 min' : prev.time,
+      description: patch.description !== undefined ? String(patch.description).trim() : prev.description,
+      ingredients: Array.isArray(patch.ingredients)
+        ? patch.ingredients
+            .filter((i) => i && String(i.name || '').trim())
+            .map((i) => ({
+              name: String(i.name).trim(),
+              qty: String(i.qty || '').trim(),
+              frozen: Boolean(i.frozen),
+            }))
+        : prev.ingredients,
+    };
+    this._emit(['recipes']);
+  }
+
+  deleteCustomRecipe(id) {
+    this.state.customRecipes = (this.state.customRecipes || []).filter((r) => r.id !== id);
+    this._emit(['recipes']);
   }
 
   // -------------------- AJUSTES Y BACKUP --------------------

@@ -11,7 +11,7 @@ import {
   getMealCourses,
 } from '../../domain/mealModel.js';
 import { findBestStockMatch, parseQuantityText } from '../../domain/normalizer.js';
-import { escapeHtml, openSheet, showToast } from '../uiHelpers.js';
+import { escapeHtml, normalizeExternalUrl, openSheet, showToast } from '../uiHelpers.js';
 
 export function renderMenuView(container, { store, uiState, onNavigateToRecipes, onOpenSettings }) {
   const state = store.getState();
@@ -269,6 +269,19 @@ function renderLunchCard(dayId, rawLunch, inventory, cookedToday) {
                 </div>
               </div>
               <div class="course-mini-actions">
+                ${
+                  dish.recipeUrl
+                    ? `<a
+                  href="${escapeHtml(dish.recipeUrl)}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="course-mini-btn"
+                  title="Ver receta paso a paso"
+                  aria-label="Ver receta paso a paso"
+                  style="text-decoration:none;"
+                >📖</a>`
+                    : ''
+                }
                 <button
                   type="button"
                   class="course-mini-btn"
@@ -440,6 +453,11 @@ function renderDinnerCard(dayId, rawDinner, inventory, cookedToday) {
               ${dish.notes ? `<p style="margin:3px 0 0; font-size:12.5px; color:var(--text-secondary);">${escapeHtml(dish.notes)}</p>` : ''}
             </div>
             <div class="course-mini-actions">
+              ${
+                dish.recipeUrl
+                  ? `<a href="${escapeHtml(dish.recipeUrl)}" target="_blank" rel="noopener noreferrer" class="course-mini-btn" title="Ver receta paso a paso" aria-label="Ver receta paso a paso" style="text-decoration:none;">📖</a>`
+                  : ''
+              }
               <button type="button" class="course-mini-btn" data-action="vary-dinner" data-day="${dayId}" data-idx="${idx}" title="Variar plato" aria-label="Variar plato">✨</button>
               <button type="button" class="course-mini-btn" data-action="edit-dinner" data-day="${dayId}" data-idx="${idx}" title="Editar cena" aria-label="Editar cena">✏️</button>
             </div>
@@ -764,6 +782,11 @@ function openSingleDishEditorSheet(
         </div>
 
         <div class="field">
+          <label for="meal-url-input">Enlace a la receta web (opcional)</label>
+          <input id="meal-url-input" class="input" type="text" inputmode="url" placeholder="https://... (para abrir la receta 📖 desde el menú)" value="${escapeHtml(existing?.recipeUrl || '')}" />
+        </div>
+
+        <div class="field">
           <div style="display:flex; align-items:center; justify-content:space-between;">
             <label>Ingredientes <span style="font-weight:500; color:var(--ice-deep);">(toca ❄️ si está congelado)</span></label>
             <button type="button" class="btn btn--xs btn--soft-brand" id="btn-add-ing-row">+ Añadir</button>
@@ -869,12 +892,20 @@ function openSingleDishEditorSheet(
         const name = body.querySelector('#meal-name-input').value.trim();
         const forWho = whoInput.value.trim();
         const notes = body.querySelector('#meal-notes-input').value.trim();
+        const rawUrl = body.querySelector('#meal-url-input').value.trim();
+        const recipeUrl = rawUrl ? normalizeExternalUrl(rawUrl) : '';
+        if (rawUrl && !recipeUrl) {
+          showToast('El enlace web no parece una URL válida (usa https://...)', 'warn');
+          body.querySelector('#meal-url-input').focus();
+          return;
+        }
         if (!name) return;
 
         const payload = {
           name,
           forWho,
           notes,
+          recipeUrl,
           ingredients: draftIngredients,
         };
 
