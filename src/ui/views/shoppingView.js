@@ -280,7 +280,7 @@ export function renderShoppingView(container, { store, uiState }) {
             ? manualItems
                 .map(
                   (item) => `
-              <div class="shop-item ${item.checked ? 'is-checked' : ''}">
+              <div class="shop-item ${item.checked ? 'is-checked' : ''}" style="align-items:center;">
                 <button
                   type="button"
                   class="check-circle ${item.checked ? 'is-checked' : ''}"
@@ -291,10 +291,26 @@ export function renderShoppingView(container, { store, uiState }) {
                   ${item.checked ? '✓' : ''}
                 </button>
                 <div class="shop-item__body">
-                  <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
-                    <span class="shop-item__name">${escapeHtml(item.name)}</span>
-                    ${item.qty ? `<span class="chip" style="font-size:11px; padding:2px 8px;">${escapeHtml(item.qty)}</span>` : ''}
+                  <button
+                    type="button"
+                    class="shop-item__name"
+                    data-action="edit-manual"
+                    data-id="${item.id}"
+                    style="text-align:left;"
+                    title="Toca para editar nombre, cantidad o ubicación"
+                  >
+                    ${escapeHtml(item.name)}
+                  </button>
+                  <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">
+                    ${LOC_ICON[item.location || 'nevera']} ${LOC_LABEL[item.location || 'nevera']} · toca para editar
                   </div>
+                </div>
+                <div class="stepper" aria-label="Cantidad de ${escapeHtml(item.name)}">
+                  <button type="button" class="stepper__btn" data-action="dec-manual-qty" data-id="${item.id}" aria-label="Restar cantidad">−</button>
+                  <button type="button" class="stepper__val" data-action="edit-manual" data-id="${item.id}" style="font-size:12px; min-width:48px;">
+                    ${escapeHtml(item.qty || '1 ud')}
+                  </button>
+                  <button type="button" class="stepper__btn" data-action="inc-manual-qty" data-id="${item.id}" aria-label="Sumar cantidad">+</button>
                 </div>
                 <button
                   type="button"
@@ -358,8 +374,8 @@ export function renderShoppingView(container, { store, uiState }) {
           ${history
             .slice(0, 12)
             .map(
-              (entry) => `
-            <details class="card card--soft" style="padding:10px 11px;">
+              (entry, entryIdx) => `
+            <details class="card card--soft" style="padding:10px 11px;" ${entryIdx === 0 ? 'open' : ''}>
               <summary style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:8px; list-style:none;">
                 <div>
                   <strong style="font-size:13.5px; text-transform:capitalize;">${escapeHtml(formatDateEs(entry.dateKey))}</strong>
@@ -458,6 +474,22 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
       return;
     }
 
+    if (action === 'inc-manual-qty') {
+      store.adjustManualShoppingQty(btn.dataset.id, 1);
+      return;
+    }
+
+    if (action === 'dec-manual-qty') {
+      store.adjustManualShoppingQty(btn.dataset.id, -1);
+      return;
+    }
+
+    if (action === 'edit-manual') {
+      const item = (store.getState().shoppingManualItems || []).find((i) => i.id === btn.dataset.id);
+      if (item) openEditManualItemSheet(store, item);
+      return;
+    }
+
     if (action === 'delete-manual') {
       store.deleteManualShoppingItem(btn.dataset.id);
       return;
@@ -512,6 +544,55 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
       store.deletePurchaseHistoryEntry(btn.dataset.id);
       showToast('Registro eliminado del historial');
     }
+  });
+}
+
+function openEditManualItemSheet(store, item) {
+  openSheet({
+    title: `Editar · ${item.name}`,
+    contentHtml: `
+      <form id="edit-manual-shop-form" style="display:flex; flex-direction:column; gap:12px;">
+        <div class="field">
+          <label for="em-name">Producto</label>
+          <input id="em-name" class="input" type="text" required value="${escapeHtml(item.name)}" />
+        </div>
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="em-qty">Cantidad y unidad</label>
+            <input id="em-qty" class="input" type="text" placeholder="Ej. 2 L, 500 g, 3 uds" value="${escapeHtml(item.qty || '1 ud')}" />
+          </div>
+          <div class="field">
+            <label for="em-loc">Al comprarlo, guardar en:</label>
+            <select id="em-loc" class="select">
+              ${LOCATIONS.map(
+                (l) => `<option value="${l.id}" ${(item.location || 'nevera') === l.id ? 'selected' : ''}>${l.icon} ${l.label}</option>`
+              ).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button type="button" id="btn-em-delete" class="btn btn--ghost-danger">Eliminar</button>
+          <button type="submit" class="btn btn--primary">Guardar cambios</button>
+        </div>
+      </form>
+    `,
+    onMount: (body, close) => {
+      body.querySelector('#btn-em-delete').addEventListener('click', () => {
+        store.deleteManualShoppingItem(item.id);
+        close();
+        showToast(`"${item.name}" eliminado de Compra`);
+      });
+      body.querySelector('#edit-manual-shop-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        store.updateManualShoppingItem(item.id, {
+          name: body.querySelector('#em-name').value.trim(),
+          qty: body.querySelector('#em-qty').value.trim() || '1 ud',
+          location: body.querySelector('#em-loc').value,
+        });
+        close();
+        showToast('Producto actualizado', 'ok');
+      });
+    },
   });
 }
 
@@ -661,7 +742,8 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
                   </button>
                 </div>
               </div>
-              <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
+              <div style="display:flex; align-items:center; gap:3px; flex-shrink:0;">
+                <button type="button" class="stepper__btn" data-li-action="dec-qty" data-idx="${idx}" aria-label="Restar" style="width:28px; height:32px; font-size:15px;">−</button>
                 <input
                   type="number"
                   step="any"
@@ -669,14 +751,34 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
                   class="input"
                   data-li-qty="${idx}"
                   value="${item.qty}"
-                  style="width:56px; min-height:34px; padding:4px 6px; text-align:center; font-size:13px;"
+                  style="width:46px; min-height:32px; padding:3px 4px; text-align:center; font-size:12.5px;"
                 />
-                <span style="font-size:11.5px; color:var(--text-secondary); min-width:26px;">${escapeHtml(item.unit)}</span>
+                <button type="button" class="stepper__btn" data-li-action="inc-qty" data-idx="${idx}" aria-label="Sumar" style="width:28px; height:32px; font-size:15px;">+</button>
+                <input
+                  type="text"
+                  class="input"
+                  list="li-unit-list"
+                  data-li-unit="${idx}"
+                  value="${escapeHtml(item.unit)}"
+                  aria-label="Unidad"
+                  style="width:48px; min-height:32px; padding:3px 5px; text-align:center; font-size:11.5px;"
+                />
               </div>
             </div>
           `
             )
             .join('')}
+          <datalist id="li-unit-list">
+            <option value="uds"></option>
+            <option value="g"></option>
+            <option value="kg"></option>
+            <option value="L"></option>
+            <option value="ml"></option>
+            <option value="pack"></option>
+            <option value="bote"></option>
+            <option value="bolsa"></option>
+            <option value="tupper"></option>
+          </datalist>
         `;
       };
 
@@ -746,17 +848,22 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
           const nextIdx = (locOrder.indexOf(item.location) + 1) % locOrder.length;
           item.location = locOrder[nextIdx];
           renderReview();
+          return;
+        }
+
+        if (action === 'inc-qty' || action === 'dec-qty') {
+          const idx = Number(btn.dataset.idx);
+          const item = draftItems[idx];
+          if (!item) return;
+          const u = String(item.unit || '').toLowerCase().trim();
+          const step = u === 'g' || u === 'gr' || u === 'ml' ? 50 : u === 'kg' || u === 'l' ? 0.5 : 1;
+          const delta = action === 'inc-qty' ? 1 : -1;
+          item.qty = Math.max(step < 1 ? 0.5 : 1, Math.round((item.qty + delta * step) * 100) / 100);
+          renderReview();
         }
       });
 
-      reviewWrap.addEventListener('change', (e) => {
-        if (e.target.dataset.liCheck !== undefined) {
-          const idx = Number(e.target.dataset.liCheck);
-          if (draftItems[idx]) {
-            draftItems[idx].selected = e.target.checked;
-            renderReview();
-          }
-        }
+      const handleReviewFieldEdit = (e) => {
         if (e.target.dataset.liQty !== undefined) {
           const idx = Number(e.target.dataset.liQty);
           const val = parseFloat(e.target.value);
@@ -764,6 +871,25 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
             draftItems[idx].qty = val;
           }
         }
+        if (e.target.dataset.liUnit !== undefined) {
+          const idx = Number(e.target.dataset.liUnit);
+          if (draftItems[idx]) {
+            draftItems[idx].unit = e.target.value.trim() || 'ud';
+          }
+        }
+      };
+
+      reviewWrap.addEventListener('input', handleReviewFieldEdit);
+      reviewWrap.addEventListener('change', (e) => {
+        if (e.target.dataset.liCheck !== undefined) {
+          const idx = Number(e.target.dataset.liCheck);
+          if (draftItems[idx]) {
+            draftItems[idx].selected = e.target.checked;
+            renderReview();
+          }
+          return;
+        }
+        handleReviewFieldEdit(e);
       });
 
       saveBtn.addEventListener('click', () => {
@@ -776,18 +902,22 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
           showToast(
             `${added} producto${added > 1 ? 's' : ''} pendiente${added > 1 ? 's' : ''} añadido${added > 1 ? 's' : ''} a Compra`,
             'ok',
-            3200
+            3400
           );
         } else {
-          const saved = store.importPurchaseFromListonic(chosen, {
+          const res = store.importPurchaseFromListonic(chosen, {
             updateInventory: updateStockChk.checked,
             clearFromShopping: true,
           });
+          const parts = [];
+          if (res.byLoc.nevera) parts.push(`${res.byLoc.nevera} Nevera`);
+          if (res.byLoc.congelador) parts.push(`${res.byLoc.congelador} Congelador`);
+          if (res.byLoc.despensa) parts.push(`${res.byLoc.despensa} Despensa`);
           close();
           showToast(
-            `¡Compra guardada! ${saved} producto${saved > 1 ? 's' : ''} añadidos a stock e historial`,
+            `Guardado (${res.total}): ${parts.join(', ')} + Historial`,
             'ok',
-            3400
+            4200
           );
         }
       });

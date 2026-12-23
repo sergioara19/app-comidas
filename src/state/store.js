@@ -473,6 +473,32 @@ class AppStore {
     this._emit();
   }
 
+  /**
+   * Ajusta rápidamente (+/-) la cantidad de un producto en la Lista de la Compra (Extras manuales).
+   */
+  adjustManualShoppingQty(id, delta) {
+    const item = this.state.shoppingManualItems.find((i) => i.id === id);
+    if (!item) return;
+    const parsed = parseQuantityText(item.qty || '1 ud');
+    const step = this._smartStep(parsed.unit);
+    const nextNum = Math.max(step < 1 ? 0.5 : 1, Math.round((parsed.num + delta * step) * 100) / 100);
+    const unit = parsed.unit || 'uds';
+    item.qty = `${String(nextNum).replace('.', ',')} ${unit}`.trim();
+    this._emit();
+  }
+
+  /**
+   * Edita nombre, cantidad/unidad o ubicación destino de un producto en Extras manuales.
+   */
+  updateManualShoppingItem(id, { name, qty, location }) {
+    const item = this.state.shoppingManualItems.find((i) => i.id === id);
+    if (!item) return;
+    if (name !== undefined && String(name).trim()) item.name = String(name).trim();
+    if (qty !== undefined) item.qty = String(qty).trim();
+    if (location) item.location = location;
+    this._emit();
+  }
+
   toggleAutoShoppingItem(key) {
     this.state.shoppingCheckedAuto[key] = !this.state.shoppingCheckedAuto[key];
     this._emit();
@@ -563,7 +589,12 @@ class AppStore {
 
     this._recordPurchaseHistory(boughtLog, 'listonic');
     this._emit();
-    return boughtLog.length;
+
+    const byLoc = { nevera: 0, congelador: 0, despensa: 0 };
+    boughtLog.forEach((b) => {
+      if (byLoc[b.location] !== undefined) byLoc[b.location] += 1;
+    });
+    return { total: boughtLog.length, byLoc };
   }
 
   /**
