@@ -86,21 +86,36 @@ export function closeSheet() {
 }
 
 /**
- * Hoja reutilizable para colocar cualquier receta o variación en 1º de Comida, 2º de Comida o Cena
- * (reemplazando o añadiéndola como plato adicional para Adultos / Niños).
+ * Hoja reutilizable para colocar cualquier receta, variación o plato copiado en 1º de Comida,
+ * 2º de Comida o Cena (reemplazando o añadiéndola como plato adicional para Adultos / Niños).
  */
-export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
-  const recipeUrl = normalizeExternalUrl(recipe.url || getRecipeExternalLinks(recipe)[0]?.url || '');
+export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes', options = {}) {
+  const {
+    title = 'Añadir receta al menú',
+    submitLabel = 'Guardar en el menú',
+    defaultTarget = 'comida|first',
+    defaultForWho = '',
+    sourceLabel = '',
+    allowLeftoverMode = false,
+  } = options;
+
+  const recipeUrl = allowLeftoverMode
+    ? normalizeExternalUrl(recipe.recipeUrl || recipe.url || '')
+    : normalizeExternalUrl(recipe.recipeUrl || recipe.url || getRecipeExternalLinks(recipe)[0]?.url || '');
   const ingCount = (recipe.ingredients || []).length;
+  const presetValues = new Set(FOR_WHO_PRESETS.map((p) => p.value));
+  const hasCustomWho = Boolean(defaultForWho && !presetValues.has(defaultForWho));
+  const descText = recipe.description || recipe.notes || '';
+
   const html = `
     <div class="card card--soft">
       <strong>${escapeHtml(recipe.name)}</strong>
-      ${recipe.description ? `<p class="recipe-desc">${escapeHtml(recipe.description)}</p>` : ''}
+      ${descText ? `<p class="recipe-desc">${escapeHtml(descText)}</p>` : ''}
     </div>
     <form id="assign-recipe-form" class="field" style="gap:12px">
       <div class="form-grid-2">
         <div class="field">
-          <label for="assign-day">Día de la semana</label>
+          <label for="assign-day">Día destino</label>
           <select id="assign-day" class="select">
             ${DAYS.map(
               (d) => `<option value="${d.id}" ${d.id === defaultDayId ? 'selected' : ''}>${d.label}</option>`
@@ -110,9 +125,9 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
         <div class="field">
           <label for="assign-target">Dónde ponerlo</label>
           <select id="assign-target" class="select">
-            <option value="comida|first">☀️ Comida · 1º plato</option>
-            <option value="comida|second">☀️ Comida · 2º plato</option>
-            <option value="cena|single">🌙 Cena</option>
+            <option value="comida|first" ${defaultTarget === 'comida|first' ? 'selected' : ''}>☀️ Comida · 1º plato</option>
+            <option value="comida|second" ${defaultTarget === 'comida|second' ? 'selected' : ''}>☀️ Comida · 2º plato</option>
+            <option value="cena|single" ${defaultTarget === 'cena|single' ? 'selected' : ''}>🌙 Cena</option>
           </select>
         </div>
       </div>
@@ -128,20 +143,35 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
         <div class="field">
           <label for="assign-who">¿Para quién?</label>
           <select id="assign-who" class="select">
-            ${FOR_WHO_PRESETS.map((p) => `<option value="${escapeHtml(p.value)}">${p.icon} ${p.label}</option>`).join('')}
+            ${FOR_WHO_PRESETS.map(
+              (p) =>
+                `<option value="${escapeHtml(p.value)}" ${defaultForWho === p.value ? 'selected' : ''}>${p.icon} ${p.label}</option>`
+            ).join('')}
+            ${hasCustomWho ? `<option value="${escapeHtml(defaultForWho)}" selected>🏷️ ${escapeHtml(defaultForWho)}</option>` : ''}
           </select>
         </div>
       </div>
 
-      <div class="helper-note">
-        Se copiarán sus ${ingCount} ingredientes${recipeUrl ? ' y el enlace directo 📖 a la receta' : ''} automáticamente al menú semanal.
-      </div>
-      <button type="submit" class="btn btn--primary btn--block">Guardar en el menú</button>
+      ${
+        allowLeftoverMode && ingCount > 0
+          ? `
+        <label style="display:flex; align-items:flex-start; gap:9px; font-size:12.5px; color:var(--text-secondary); background:var(--bg-surface-soft); padding:9px 11px; border-radius:10px; cursor:pointer; line-height:1.4;">
+          <input type="checkbox" id="assign-leftover-chk" style="margin-top:2px; width:16px; height:16px; flex-shrink:0;" />
+          <span><strong>♻️ Son sobras ya cocinadas</strong> (copia el plato sin sumar otra vez sus ${ingCount} ingredientes a la lista de la compra)</span>
+        </label>
+      `
+          : `
+        <div class="helper-note">
+          Se copiarán sus ${ingCount} ingredientes${recipeUrl ? ' y el enlace directo 📖 a la receta' : ''} automáticamente al menú semanal.
+        </div>
+      `
+      }
+      <button type="submit" class="btn btn--primary btn--block">${escapeHtml(submitLabel)}</button>
     </form>
   `;
 
   openSheet({
-    title: 'Añadir receta al menú',
+    title,
     contentHtml: html,
     onMount: (body, close) => {
       const form = body.querySelector('#assign-recipe-form');
@@ -151,17 +181,28 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
         const [slotId, courseKey] = body.querySelector('#assign-target').value.split('|');
         const mode = body.querySelector('#assign-mode').value;
         const forWho = body.querySelector('#assign-who').value;
+        const isLeftover = Boolean(body.querySelector('#assign-leftover-chk')?.checked);
+
+        const baseNotes = recipe.notes || recipe.description || '';
+        const leftoverTag = sourceLabel ? `Sobras del ${sourceLabel}` : 'Sobras';
+        const finalNotes = isLeftover
+          ? baseNotes
+            ? `${baseNotes} · ${leftoverTag}`
+            : leftoverTag
+          : baseNotes;
 
         const payload = {
           name: recipe.name,
           forWho,
-          notes: recipe.description || '',
+          notes: finalNotes,
           recipeUrl,
-          ingredients: (recipe.ingredients || []).map((i) => ({
-            name: i.name,
-            qty: i.qty || 'al gusto',
-            frozen: Boolean(i.frozen),
-          })),
+          ingredients: isLeftover
+            ? []
+            : (recipe.ingredients || []).map((i) => ({
+                name: i.name,
+                qty: i.qty || 'al gusto',
+                frozen: Boolean(i.frozen),
+              })),
         };
 
         if (slotId === 'comida') {
@@ -179,7 +220,7 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes') {
             : MEAL_SLOTS[1].label;
         close();
         showToast(
-          `"${recipe.name}" ${mode === 'add' ? 'añadido a' : 'guardado en'} ${dayLabel} · ${targetLabel}`,
+          `"${recipe.name}" ${allowLeftoverMode ? 'copiado a' : mode === 'add' ? 'añadido a' : 'guardado en'} ${dayLabel} · ${targetLabel}`,
           'ok'
         );
       });

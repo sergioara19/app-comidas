@@ -11,7 +11,7 @@ import {
   getMealCourses,
 } from '../../domain/mealModel.js';
 import { findBestStockMatch, parseQuantityText } from '../../domain/normalizer.js';
-import { escapeHtml, normalizeExternalUrl, openSheet, showToast } from '../uiHelpers.js';
+import { escapeHtml, normalizeExternalUrl, openAssignToMenuSheet, openSheet, showToast } from '../uiHelpers.js';
 
 export function renderMenuView(container, { store, uiState, onNavigateToRecipes, onOpenSettings }) {
   const state = store.getState();
@@ -285,6 +285,16 @@ function renderLunchCard(dayId, rawLunch, inventory, cookedToday) {
                 <button
                   type="button"
                   class="course-mini-btn"
+                  data-action="copy-course"
+                  data-day="${dayId}"
+                  data-course="${courseKey}"
+                  data-idx="${idx}"
+                  title="Copiar a otro día"
+                  aria-label="Copiar a otro día"
+                >📋</button>
+                <button
+                  type="button"
+                  class="course-mini-btn"
                   data-action="vary-course"
                   data-day="${dayId}"
                   data-course="${courseKey}"
@@ -458,6 +468,7 @@ function renderDinnerCard(dayId, rawDinner, inventory, cookedToday) {
                   ? `<a href="${escapeHtml(dish.recipeUrl)}" target="_blank" rel="noopener noreferrer" class="course-mini-btn" title="Ver receta paso a paso" aria-label="Ver receta paso a paso" style="text-decoration:none;">📖</a>`
                   : ''
               }
+              <button type="button" class="course-mini-btn" data-action="copy-dinner" data-day="${dayId}" data-idx="${idx}" title="Copiar a otro día" aria-label="Copiar a otro día">📋</button>
               <button type="button" class="course-mini-btn" data-action="vary-dinner" data-day="${dayId}" data-idx="${idx}" title="Variar plato" aria-label="Variar plato">✨</button>
               <button type="button" class="course-mini-btn" data-action="edit-dinner" data-day="${dayId}" data-idx="${idx}" title="Editar cena" aria-label="Editar cena">✏️</button>
             </div>
@@ -656,6 +667,47 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
       return;
     }
 
+    if (action === 'copy-course') {
+      const lunch = ensureLunchStructure((store.getState().menu[btn.dataset.day] || {}).comida);
+      const dishes = lunch ? getCourseDishes(lunch[btn.dataset.course]) : [];
+      const idx = Number(btn.dataset.idx) || 0;
+      const dish = dishes[idx];
+      if (dish) {
+        const dayIdx = DAYS.findIndex((d) => d.id === btn.dataset.day);
+        const nextDayId = DAYS[(dayIdx + 1) % DAYS.length].id;
+        const sourceLabel = getDayById(btn.dataset.day)?.label || '';
+        openAssignToMenuSheet(dish, store, nextDayId, {
+          title: 'Copiar plato a otro día',
+          submitLabel: 'Copiar al menú',
+          defaultTarget: btn.dataset.course === 'second' ? 'comida|second' : 'comida|first',
+          defaultForWho: dish.forWho || '',
+          sourceLabel,
+          allowLeftoverMode: true,
+        });
+      }
+      return;
+    }
+
+    if (action === 'copy-dinner') {
+      const dishes = getCourseDishes((store.getState().menu[btn.dataset.day] || {}).cena);
+      const idx = Number(btn.dataset.idx) || 0;
+      const dish = dishes[idx];
+      if (dish) {
+        const dayIdx = DAYS.findIndex((d) => d.id === btn.dataset.day);
+        const nextDayId = DAYS[(dayIdx + 1) % DAYS.length].id;
+        const sourceLabel = getDayById(btn.dataset.day)?.label || '';
+        openAssignToMenuSheet(dish, store, nextDayId, {
+          title: 'Copiar plato a otro día',
+          submitLabel: 'Copiar al menú',
+          defaultTarget: 'cena|single',
+          defaultForWho: dish.forWho || '',
+          sourceLabel,
+          allowLeftoverMode: true,
+        });
+      }
+      return;
+    }
+
     if (action === 'vary-course') {
       const lunch = ensureLunchStructure((store.getState().menu[btn.dataset.day] || {}).comida);
       const dishes = lunch ? getCourseDishes(lunch[btn.dataset.course]) : [];
@@ -796,6 +848,12 @@ function openSingleDishEditorSheet(
           </div>
         </div>
 
+        ${
+          existing
+            ? `<button type="button" class="btn btn--sm btn--soft btn--block" id="btn-copy-meal">📋 Copiar este plato a otro día</button>`
+            : ''
+        }
+
         <div class="btn-row" style="margin-top:4px;">
           ${existing ? '<button type="button" class="btn btn--ghost-danger" id="btn-delete-meal">Quitar plato</button>' : ''}
           <button type="submit" class="btn btn--primary">${isAddingExtra ? 'Añadir plato adicional' : 'Guardar plato'}</button>
@@ -807,6 +865,7 @@ function openSingleDishEditorSheet(
       const addBtn = body.querySelector('#btn-add-ing-row');
       const form = body.querySelector('#meal-editor-form');
       const delBtn = body.querySelector('#btn-delete-meal');
+      const copyBtn = body.querySelector('#btn-copy-meal');
       const whoInput = body.querySelector('#meal-who-input');
 
       body.querySelectorAll('[data-pick-who]').forEach((pBtn) => {
@@ -873,6 +932,25 @@ function openSingleDishEditorSheet(
           rerenderRows();
         }
       });
+
+      if (copyBtn && existing) {
+        copyBtn.addEventListener('click', () => {
+          const dayIdx = DAYS.findIndex((d) => d.id === dayId);
+          const nextDayId = DAYS[(dayIdx + 1) % DAYS.length].id;
+          openAssignToMenuSheet(existing, store, nextDayId, {
+            title: 'Copiar plato a otro día',
+            submitLabel: 'Copiar al menú',
+            defaultTarget: isLunch
+              ? courseKey === 'second'
+                ? 'comida|second'
+                : 'comida|first'
+              : 'cena|single',
+            defaultForWho: existing.forWho || '',
+            sourceLabel: day.label,
+            allowLeftoverMode: true,
+          });
+        });
+      }
 
       if (delBtn) {
         delBtn.addEventListener('click', () => {
