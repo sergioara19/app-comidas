@@ -261,6 +261,16 @@
   border-color: var(--brand-border);
 }
 
+.chip--interactive {
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.chip--interactive:active {
+  transform: scale(0.96);
+  border-color: var(--brand);
+}
+
 .chip-list {
   display: flex;
   flex-wrap: wrap;
@@ -1203,6 +1213,49 @@
   min-height: 38px;
   padding: 6px 9px;
   font-size: 13.5px;
+}
+
+.ing-editor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  background: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+  padding: 9px;
+  border-radius: var(--radius-sm);
+}
+
+.ing-editor-card__top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.ing-editor-card__bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ing-editor-card .input,
+.ing-editor-card .select {
+  min-height: 36px;
+  padding: 5px 9px;
+  font-size: 13.5px;
+}
+
+.stepper--compact {
+  padding: 2px;
+  gap: 2px;
+}
+
+.stepper--compact .stepper__btn {
+  width: 30px;
+  height: 30px;
+  font-size: 16px;
 }
 
 .freeze-toggle {

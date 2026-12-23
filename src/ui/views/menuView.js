@@ -13,7 +13,17 @@ import {
   getMealCourses,
   inferDessertKindFromItems,
 } from '../../domain/mealModel.js';
-import { findBestStockMatch, normalizeName, parseQuantityText } from '../../domain/normalizer.js';
+import {
+  INGREDIENT_UNITS,
+  findBestStockMatch,
+  formatIngredientQtyParts,
+  formatNumber,
+  getSmartUnitStep,
+  normalizeName,
+  normalizeUnitChoice,
+  parseIngredientQtyParts,
+  parseQuantityText,
+} from '../../domain/normalizer.js';
 import { escapeHtml, normalizeExternalUrl, openAssignToMenuSheet, openSheet, showToast } from '../uiHelpers.js';
 
 export function renderMenuView(container, { store, uiState, onNavigateToRecipes, onOpenSettings }) {
@@ -165,14 +175,35 @@ function renderWhoBadge(forWho = '') {
   return `<span class="who-badge ${isKids ? 'who-badge--kids' : ''}">${icon} ${escapeHtml(forWho)}</span>`;
 }
 
-function renderIngredientChips(ingredients, inventory) {
+function buildUnitOptionsHtml(selectedUnit = 'uds') {
+  const norm = normalizeUnitChoice(selectedUnit);
+  const options = INGREDIENT_UNITS.includes(norm) ? INGREDIENT_UNITS : [norm, ...INGREDIENT_UNITS];
+  return options
+    .map(
+      (u) =>
+        `<option value="${escapeHtml(u)}" ${u === norm ? 'selected' : ''}>${escapeHtml(u)}</option>`
+    )
+    .join('');
+}
+
+function getQuickPresetsForUnit(unit = 'uds') {
+  const norm = normalizeUnitChoice(unit);
+  if (norm === 'al gusto') return [];
+  if (norm === 'g') return [100, 200, 250, 300, 400, 500];
+  if (norm === 'kg') return [0.25, 0.5, 1, 1.5, 2];
+  if (norm === 'ml') return [20, 50, 100, 200, 250, 500];
+  if (norm === 'L') return [0.5, 1, 1.5, 2];
+  return [1, 2, 3, 4, 5, 6];
+}
+
+function renderIngredientChips(ingredients, inventory, context = null) {
   if (!ingredients || !ingredients.length) {
     return '<span style="font-size:12px; color:var(--text-muted);">Sin ingredientes detallados</span>';
   }
   return `
     <div class="chip-list">
       ${ingredients
-        .map((ing) => {
+        .map((ing, ingIdx) => {
           const stock = findBestStockMatch(ing.name, inventory);
           const dotClass =
             !stock || stock.status === 'agotado' || stock.qty <= 0
@@ -183,12 +214,32 @@ function renderIngredientChips(ingredients, inventory) {
           const stockHint = !stock
             ? 'Sin stock registrado'
             : `${stock.status} (${stock.qty} ${stock.unit})`;
-          return `
-            <span class="chip ${ing.frozen ? 'chip--ice' : ''}" title="${escapeHtml(stockHint)}">
-              <span class="dot ${dotClass}"></span>
-              ${ing.frozen ? '❄️ ' : ''}${escapeHtml(ing.name)}${
+          const inner = `
+            <span class="dot ${dotClass}"></span>
+            ${ing.frozen ? '❄️ ' : ''}${escapeHtml(ing.name)}${
             ing.qty ? ` <span style="opacity:0.72;">(${escapeHtml(ing.qty)})</span>` : ''
           }
+          `;
+          if (context) {
+            return `
+              <button
+                type="button"
+                class="chip chip--interactive ${ing.frozen ? 'chip--ice' : ''}"
+                data-action="quick-edit-ing"
+                data-day="${context.dayId}"
+                data-slot="${context.slotId}"
+                data-course="${context.courseKey || ''}"
+                data-dish-idx="${context.dishIndex ?? 0}"
+                data-ing-idx="${ingIdx}"
+                title="Toca para ajustar cantidad · ${escapeHtml(stockHint)}"
+              >
+                ${inner}
+              </button>
+            `;
+          }
+          return `
+            <span class="chip ${ing.frozen ? 'chip--ice' : ''}" title="${escapeHtml(stockHint)}">
+              ${inner}
             </span>
           `;
         })
@@ -406,7 +457,12 @@ function renderLunchCard(dayId, rawLunch, inventory, cookedToday) {
                 >✏️</button>
               </div>
             </div>
-            ${renderIngredientChips(dish.ingredients, inventory)}
+            ${renderIngredientChips(dish.ingredients, inventory, {
+              dayId,
+              slotId: 'comida',
+              courseKey,
+              dishIndex: idx,
+            })}
           </div>
         `
           )
@@ -521,7 +577,12 @@ function renderDinnerCard(dayId, rawDinner, inventory, cookedToday) {
               <button type="button" class="course-mini-btn" data-action="edit-dinner" data-day="${dayId}" data-idx="${idx}" title="Editar cena" aria-label="Editar cena">✏️</button>
             </div>
           </div>
-          ${renderIngredientChips(dish.ingredients, inventory)}
+          ${renderIngredientChips(dish.ingredients, inventory, {
+            dayId,
+            slotId: 'cena',
+            courseKey: '',
+            dishIndex: idx,
+          })}
         </div>
       `
         )
@@ -803,9 +864,207 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
       return;
     }
 
+    if (action === 'quick-edit-ing') {
+      openQuickIngredientAdjustSheet(store, {
+        dayId: btn.dataset.day,
+        slotId: btn.dataset.slot,
+        courseKey: btn.dataset.course || null,
+        dishIndex: Number(btn.dataset.dishIdx) || 0,
+        ingIndex: Number(btn.dataset.ingIdx) || 0,
+      });
+      return;
+    }
+
     if (action === 'open-import') {
       openImportMenuSheet(store);
     }
+  });
+}
+
+function openQuickIngredientAdjustSheet(
+  store,
+  { dayId, slotId, courseKey, dishIndex = 0, ingIndex = 0 }
+) {
+  const state = store.getState();
+  const day = getDayById(dayId);
+  const dish =
+    slotId === 'comida'
+      ? getCourseDishes(ensureLunchStructure((state.menu[dayId] || {}).comida)?.[courseKey])[dishIndex]
+      : getDinnerStructure((state.menu[dayId] || {}).cena).dishes[dishIndex];
+
+  if (!dish || !Array.isArray(dish.ingredients) || !dish.ingredients[ingIndex]) return;
+  const ing = dish.ingredients[ingIndex];
+  const stock = findBestStockMatch(ing.name, state.inventory);
+  const parsed = parseIngredientQtyParts(ing.qty || '', stock?.unit || 'uds');
+
+  let currentNum = parsed.num;
+  let currentUnit = parsed.unit;
+  const currentFrozen = Boolean(ing.frozen);
+
+  const renderPresetsHtml = () => {
+    const presets = getQuickPresetsForUnit(currentUnit);
+    if (!presets.length) return '';
+    return `
+      <div class="field">
+        <label>Atajos rápidos</label>
+        <div class="chip-list">
+          ${presets
+            .map(
+              (val) => `
+            <button
+              type="button"
+              class="filter-pill ${Math.abs(currentNum - val) < 0.001 ? 'is-active' : ''}"
+              data-quick-preset="${val}"
+            >
+              ${escapeHtml(formatNumber(val))}${
+                currentUnit === 'g' || currentUnit === 'ml' || currentUnit === 'kg' || currentUnit === 'L'
+                  ? ` ${escapeHtml(currentUnit)}`
+                  : ''
+              }
+            </button>
+          `
+            )
+            .join('')}
+        </div>
+      </div>
+    `;
+  };
+
+  openSheet({
+    title: `Ajustar · ${ing.name}`,
+    contentHtml: `
+      <div class="card card--soft" style="display:flex; flex-direction:column; gap:4px;">
+        <strong>${escapeHtml(dish.name)}</strong>
+        <span style="font-size:12px; color:var(--text-secondary);">
+          ${escapeHtml(day.label)} · ${slotId === 'comida' ? (courseKey === 'second' ? 'Comida 2º' : 'Comida 1º') : 'Cena'}
+          ${
+            stock
+              ? ` · Stock actual: <strong>${stock.qty} ${escapeHtml(stock.unit)}</strong> (${escapeHtml(stock.location)})`
+              : ' · No está en inventario'
+          }
+        </span>
+      </div>
+
+      <form id="quick-ing-form" style="display:flex; flex-direction:column; gap:13px;">
+        <div class="field">
+          <label>Cantidad y unidad</label>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div class="stepper" id="qi-stepper-wrap" ${currentUnit === 'al gusto' ? 'style="opacity:0.45; pointer-events:none;"' : ''}>
+              <button type="button" class="stepper__btn" id="qi-dec" aria-label="Restar cantidad">−</button>
+              <input
+                type="number"
+                step="any"
+                min="0.1"
+                id="qi-num"
+                value="${currentNum}"
+                aria-label="Cantidad"
+                style="width:62px; text-align:center; border:none; background:transparent; font-size:16px; font-weight:800;"
+              />
+              <button type="button" class="stepper__btn" id="qi-inc" aria-label="Sumar cantidad">+</button>
+            </div>
+            <select id="qi-unit" class="select" style="flex:1 1 120px; min-height:42px;">
+              ${buildUnitOptionsHtml(currentUnit)}
+            </select>
+          </div>
+        </div>
+
+        <div id="qi-presets-wrap">${renderPresetsHtml()}</div>
+
+        <label style="display:flex; align-items:center; gap:9px; font-size:13px; background:var(--ice-soft); border:1px solid var(--ice-border); color:var(--ice-deep); padding:9px 11px; border-radius:10px; cursor:pointer; font-weight:650;">
+          <input type="checkbox" id="qi-frozen" ${currentFrozen ? 'checked' : ''} style="width:18px; height:18px; accent-color:var(--ice);" />
+          <span>❄️ Ingrediente congelado (aviso de descongelación)</span>
+        </label>
+
+        <div class="btn-row" style="margin-top:2px;">
+          <button type="button" class="btn btn--ghost-danger" id="qi-remove">Quitar del plato</button>
+          <button type="submit" class="btn btn--primary">Guardar cambio</button>
+        </div>
+      </form>
+    `,
+    onMount: (body, close) => {
+      const numInput = body.querySelector('#qi-num');
+      const unitSelect = body.querySelector('#qi-unit');
+      const stepperWrap = body.querySelector('#qi-stepper-wrap');
+      const presetsWrap = body.querySelector('#qi-presets-wrap');
+      const frozenChk = body.querySelector('#qi-frozen');
+
+      const refreshPresets = () => {
+        const isFree = currentUnit === 'al gusto';
+        stepperWrap.style.opacity = isFree ? '0.45' : '';
+        stepperWrap.style.pointerEvents = isFree ? 'none' : '';
+        presetsWrap.innerHTML = renderPresetsHtml();
+      };
+
+      body.querySelector('#qi-dec').addEventListener('click', () => {
+        const step = getSmartUnitStep(currentUnit, currentNum);
+        const minVal =
+          currentUnit === 'kg' || currentUnit === 'L'
+            ? 0.25
+            : currentUnit === 'g' || currentUnit === 'ml'
+            ? 10
+            : 1;
+        currentNum = Math.max(minVal, Math.round((currentNum - step) * 100) / 100);
+        numInput.value = currentNum;
+        refreshPresets();
+      });
+
+      body.querySelector('#qi-inc').addEventListener('click', () => {
+        const step = getSmartUnitStep(currentUnit, currentNum);
+        currentNum = Math.round((currentNum + step) * 100) / 100;
+        numInput.value = currentNum;
+        refreshPresets();
+      });
+
+      numInput.addEventListener('input', () => {
+        const val = parseFloat(numInput.value);
+        if (Number.isFinite(val) && val > 0) {
+          currentNum = val;
+          refreshPresets();
+        }
+      });
+
+      unitSelect.addEventListener('change', () => {
+        currentUnit = unitSelect.value;
+        refreshPresets();
+      });
+
+      presetsWrap.addEventListener('click', (e) => {
+        const pBtn = e.target.closest('[data-quick-preset]');
+        if (!pBtn) return;
+        currentNum = parseFloat(pBtn.dataset.quickPreset);
+        numInput.value = currentNum;
+        refreshPresets();
+      });
+
+      body.querySelector('#qi-remove').addEventListener('click', () => {
+        store.updateDishIngredient(dayId, slotId, {
+          courseKey,
+          dishIndex,
+          ingIndex,
+          patch: null,
+        });
+        close();
+        showToast(`"${ing.name}" quitado del plato`);
+      });
+
+      body.querySelector('#quick-ing-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const parsedNum = parseFloat(numInput.value);
+        const finalNum = Number.isFinite(parsedNum) && parsedNum > 0 ? parsedNum : currentNum;
+        const formattedQty = formatIngredientQtyParts(finalNum, unitSelect.value);
+        store.updateDishIngredient(dayId, slotId, {
+          courseKey,
+          dishIndex,
+          ingIndex,
+          patch: {
+            qty: formattedQty,
+            frozen: frozenChk.checked,
+          },
+        });
+        close();
+        showToast(`${ing.name}: ${formattedQty}`, 'ok');
+      });
+    },
   });
 }
 
@@ -828,27 +1087,68 @@ function openSingleDishEditorSheet(
     ? `☀️ Comida · ${courseKey === 'first' ? '1º plato' : '2º plato'}${isAddingExtra ? ' (adicional)' : ''}`
     : `🌙 Cena${isAddingExtra ? ' (opción adicional)' : ''}`;
 
+  const allStockNames = Array.from(new Set((state.inventory || []).map((i) => i.name).filter(Boolean))).sort((a, b) =>
+    a.localeCompare(b, 'es')
+  );
+
   const draftIngredients =
     existing && existing.ingredients && existing.ingredients.length
-      ? existing.ingredients.map((i) => ({ ...i }))
-      : [{ name: '', qty: '', frozen: false }];
+      ? existing.ingredients.map((i) => {
+          const stock = findBestStockMatch(i.name, state.inventory);
+          const parts = parseIngredientQtyParts(i.qty || '', stock?.unit || 'uds');
+          return {
+            name: i.name || '',
+            num: parts.num,
+            unit: parts.unit,
+            frozen: Boolean(i.frozen),
+            unitTouched: true,
+          };
+        })
+      : [{ name: '', num: 1, unit: 'uds', frozen: false, unitTouched: false }];
 
   const initialWho = existing ? existing.forWho || '' : defaultForWho;
 
   const buildRowsHtml = (rows) =>
     rows
-      .map(
-        (ing, idx) => `
-      <div class="ing-editor-row" data-row-idx="${idx}">
-        <input type="text" class="input" data-field="name" placeholder="Ingrediente (ej. Bacalao, Hamburguesa)" value="${escapeHtml(ing.name)}" />
-        <input type="text" class="input" data-field="qty" placeholder="Cant. (2 uds)" value="${escapeHtml(ing.qty)}" />
-        <button type="button" class="freeze-toggle ${ing.frozen ? 'is-frozen' : ''}" data-action="toggle-frozen" title="Marcar como Congelado" aria-pressed="${ing.frozen}">
-          ❄️
-        </button>
-        <button type="button" class="icon-btn icon-btn--sm" data-action="remove-row" aria-label="Quitar ingrediente">✕</button>
+      .map((ing, idx) => {
+        const isFree = ing.unit === 'al gusto';
+        return `
+      <div class="ing-editor-card" data-row-idx="${idx}">
+        <div class="ing-editor-card__top">
+          <input
+            type="text"
+            class="input"
+            list="menu-stock-datalist"
+            data-field="name"
+            placeholder="Ingrediente (ej. Patatas, Pollo...)"
+            value="${escapeHtml(ing.name)}"
+          />
+          <button type="button" class="freeze-toggle ${ing.frozen ? 'is-frozen' : ''}" data-action="toggle-frozen" title="Marcar como Congelado" aria-pressed="${ing.frozen}">
+            ❄️
+          </button>
+          <button type="button" class="icon-btn icon-btn--sm" data-action="remove-row" aria-label="Quitar ingrediente">✕</button>
+        </div>
+        <div class="ing-editor-card__bottom">
+          <div class="stepper stepper--compact" ${isFree ? 'style="opacity:0.45; pointer-events:none;"' : ''}>
+            <button type="button" class="stepper__btn" data-action="step-dec" aria-label="Restar cantidad">−</button>
+            <input
+              type="number"
+              step="any"
+              min="0.1"
+              data-field="num"
+              value="${ing.num}"
+              aria-label="Cantidad"
+              style="width:52px; text-align:center; border:none; background:transparent; font-size:13.5px; font-weight:750;"
+            />
+            <button type="button" class="stepper__btn" data-action="step-inc" aria-label="Sumar cantidad">+</button>
+          </div>
+          <select class="select" data-field="unit" aria-label="Unidad" style="flex:1 1 110px; max-width:165px;">
+            ${buildUnitOptionsHtml(ing.unit)}
+          </select>
+        </div>
       </div>
-    `
-      )
+    `;
+      })
       .join('');
 
   const courseSwitchHtml =
@@ -866,6 +1166,9 @@ function openSingleDishEditorSheet(
     title: `${day.label} · ${titlePrefix}`,
     contentHtml: `
       ${courseSwitchHtml}
+      <datalist id="menu-stock-datalist">
+        ${allStockNames.map((n) => `<option value="${escapeHtml(n)}"></option>`).join('')}
+      </datalist>
       <form id="meal-editor-form" style="display:flex; flex-direction:column; gap:13px;">
         <div class="field">
           <label for="meal-name-input">Nombre del plato</label>
@@ -957,13 +1260,17 @@ function openSingleDishEditorSheet(
       });
 
       const syncDomToDraft = () => {
-        const rows = Array.from(wrap.querySelectorAll('.ing-editor-row'));
+        const rows = Array.from(wrap.querySelectorAll('.ing-editor-card'));
+        const prevTouched = draftIngredients.map((i) => Boolean(i.unitTouched));
         draftIngredients.length = 0;
-        rows.forEach((row) => {
+        rows.forEach((row, idx) => {
+          const rawNum = parseFloat(row.querySelector('[data-field="num"]').value);
           draftIngredients.push({
             name: row.querySelector('[data-field="name"]').value,
-            qty: row.querySelector('[data-field="qty"]').value,
+            num: Number.isFinite(rawNum) && rawNum > 0 ? rawNum : 1,
+            unit: row.querySelector('[data-field="unit"]').value || 'uds',
             frozen: row.querySelector('[data-action="toggle-frozen"]').classList.contains('is-frozen'),
+            unitTouched: prevTouched[idx] ?? false,
           });
         });
       };
@@ -974,7 +1281,7 @@ function openSingleDishEditorSheet(
 
       addBtn.addEventListener('click', () => {
         syncDomToDraft();
-        draftIngredients.push({ name: '', qty: '', frozen: false });
+        draftIngredients.push({ name: '', num: 1, unit: 'uds', frozen: false, unitTouched: false });
         rerenderRows();
         const inputs = wrap.querySelectorAll('[data-field="name"]');
         if (inputs.length) inputs[inputs.length - 1].focus();
@@ -987,13 +1294,72 @@ function openSingleDishEditorSheet(
           toggleBtn.setAttribute('aria-pressed', toggleBtn.classList.contains('is-frozen'));
           return;
         }
+        const card = e.target.closest('.ing-editor-card');
+        if (!card) return;
+        const idx = Number(card.dataset.rowIdx);
+
+        if (e.target.closest('[data-action="step-dec"]')) {
+          syncDomToDraft();
+          const item = draftIngredients[idx];
+          if (!item) return;
+          const step = getSmartUnitStep(item.unit, item.num);
+          const minVal =
+            item.unit === 'kg' || item.unit === 'L'
+              ? 0.25
+              : item.unit === 'g' || item.unit === 'ml'
+              ? 10
+              : 1;
+          item.num = Math.max(minVal, Math.round((item.num - step) * 100) / 100);
+          rerenderRows();
+          return;
+        }
+
+        if (e.target.closest('[data-action="step-inc"]')) {
+          syncDomToDraft();
+          const item = draftIngredients[idx];
+          if (!item) return;
+          const step = getSmartUnitStep(item.unit, item.num);
+          item.num = Math.round((item.num + step) * 100) / 100;
+          rerenderRows();
+          return;
+        }
+
         const remBtn = e.target.closest('[data-action="remove-row"]');
         if (remBtn) {
           syncDomToDraft();
-          const idx = Number(remBtn.closest('.ing-editor-row').dataset.rowIdx);
           draftIngredients.splice(idx, 1);
-          if (draftIngredients.length === 0) draftIngredients.push({ name: '', qty: '', frozen: false });
+          if (draftIngredients.length === 0) {
+            draftIngredients.push({ name: '', num: 1, unit: 'uds', frozen: false, unitTouched: false });
+          }
           rerenderRows();
+        }
+      });
+
+      wrap.addEventListener('change', (e) => {
+        const card = e.target.closest('.ing-editor-card');
+        if (!card) return;
+        const idx = Number(card.dataset.rowIdx);
+        syncDomToDraft();
+        const item = draftIngredients[idx];
+        if (!item) return;
+
+        if (e.target.matches('[data-field="unit"]')) {
+          item.unitTouched = true;
+          rerenderRows();
+          return;
+        }
+
+        // Al elegir/escribir un ingrediente que existe en stock, heredamos automáticamente su unidad (y congelado)
+        if (e.target.matches('[data-field="name"]') && !item.unitTouched && item.name.trim()) {
+          const stock = findBestStockMatch(item.name, state.inventory);
+          if (stock) {
+            const stockUnit = normalizeUnitChoice(stock.unit || 'uds');
+            item.unit = stockUnit;
+            if (stockUnit === 'g' && item.num === 1) item.num = 250;
+            else if (stockUnit === 'ml' && item.num === 1) item.num = 100;
+            if (stock.location === 'congelador') item.frozen = true;
+            rerenderRows();
+          }
         }
       });
 
@@ -1048,7 +1414,13 @@ function openSingleDishEditorSheet(
           forWho,
           notes,
           recipeUrl,
-          ingredients: draftIngredients,
+          ingredients: draftIngredients
+            .filter((i) => i.name.trim())
+            .map((i) => ({
+              name: i.name.trim(),
+              qty: formatIngredientQtyParts(i.num, i.unit),
+              frozen: Boolean(i.frozen),
+            })),
         };
 
         if (isLunch) {
@@ -1472,37 +1844,41 @@ function openCookedDeductionSheet(store, dayId, slotId) {
             `;
           }
           const defaultDeduct = parsed.num > 0 ? parsed.num : 1;
+          const displayUnit = normalizeUnitChoice(parsed.unit || stock.unit);
           return `
-            <label class="stock-row" style="cursor:pointer; ${!defaultChecked ? 'opacity:0.7;' : ''}">
-              <input
-                type="checkbox"
-                data-deduct-check="${idx}"
-                ${isDessertCourse ? 'data-is-dessert="1"' : ''}
-                ${defaultChecked ? 'checked' : ''}
-                style="width:20px; height:20px; accent-color:var(--ok);"
-              />
-              <div class="stock-row__info">
-                <span class="stock-row__name">${escapeHtml(stock.name)}</span>
-                <span style="font-size:12px; color:var(--text-secondary);">
-                  Stock actual: <strong>${stock.qty} ${escapeHtml(stock.unit)}</strong> (${escapeHtml(stock.location)})
-                </span>
-              </div>
-              <div style="display:flex; align-items:center; gap:5px; flex-shrink:0;">
-                <span style="font-size:12px; color:var(--text-muted);">-</span>
+            <div class="stock-row" data-deduct-row="${idx}" style="${!defaultChecked ? 'opacity:0.7;' : ''}">
+              <label style="display:flex; align-items:center; gap:10px; flex:1 1 auto; min-width:0; cursor:pointer;">
+                <input
+                  type="checkbox"
+                  data-deduct-check="${idx}"
+                  ${isDessertCourse ? 'data-is-dessert="1"' : ''}
+                  ${defaultChecked ? 'checked' : ''}
+                  style="width:20px; height:20px; accent-color:var(--ok); flex-shrink:0;"
+                />
+                <div class="stock-row__info">
+                  <span class="stock-row__name">${escapeHtml(stock.name)}</span>
+                  <span style="font-size:12px; color:var(--text-secondary);">
+                    Stock: <strong>${stock.qty} ${escapeHtml(stock.unit)}</strong> (${escapeHtml(stock.location)})
+                  </span>
+                </div>
+              </label>
+              <div class="stepper stepper--compact">
+                <button type="button" class="stepper__btn" data-cooked-step="dec" data-idx="${idx}" aria-label="Restar cantidad a descontar">−</button>
                 <input
                   type="number"
                   step="any"
                   min="0"
-                  class="input"
                   data-deduct-qty="${idx}"
                   data-stock-id="${stock.id}"
-                  data-deduct-unit="${escapeHtml(parsed.unit || stock.unit)}"
+                  data-deduct-unit="${escapeHtml(displayUnit)}"
                   value="${defaultDeduct}"
-                  style="width:72px; min-height:36px; padding:4px 8px; text-align:center;"
+                  aria-label="Cantidad a descontar"
+                  style="width:46px; text-align:center; border:none; background:transparent; font-size:13.5px; font-weight:750;"
                 />
-                <span style="font-size:12px; color:var(--text-secondary); min-width:30px;">${escapeHtml(parsed.unit || stock.unit)}</span>
+                <span style="font-size:11px; color:var(--text-secondary); padding-right:2px;">${escapeHtml(displayUnit)}</span>
+                <button type="button" class="stepper__btn" data-cooked-step="inc" data-idx="${idx}" aria-label="Sumar cantidad a descontar">+</button>
               </div>
-            </label>
+            </div>
           `;
         })
         .join('');
@@ -1539,7 +1915,38 @@ function openCookedDeductionSheet(store, dayId, slotId) {
       </form>
     `,
     onMount: (body, close) => {
-      body.querySelector('#cooked-form').addEventListener('submit', (e) => {
+      const formEl = body.querySelector('#cooked-form');
+
+      formEl.addEventListener('click', (e) => {
+        const stepBtn = e.target.closest('[data-cooked-step]');
+        if (!stepBtn) return;
+        const idx = stepBtn.dataset.idx;
+        const input = formEl.querySelector(`[data-deduct-qty="${idx}"]`);
+        const chk = formEl.querySelector(`[data-deduct-check="${idx}"]`);
+        const row = formEl.querySelector(`[data-deduct-row="${idx}"]`);
+        if (!input) return;
+
+        const unit = input.dataset.deductUnit || 'uds';
+        const current = parseFloat(input.value) || 0;
+        const step = getSmartUnitStep(unit, current);
+        const delta = stepBtn.dataset.cookedStep === 'inc' ? step : -step;
+        const next = Math.max(0, Math.round((current + delta) * 100) / 100);
+        input.value = next;
+
+        if (chk) {
+          chk.checked = next > 0;
+          if (row) row.style.opacity = chk.checked ? '' : '0.65';
+        }
+      });
+
+      formEl.addEventListener('change', (e) => {
+        if (e.target.matches('[data-deduct-check]')) {
+          const row = formEl.querySelector(`[data-deduct-row="${e.target.dataset.deductCheck}"]`);
+          if (row) row.style.opacity = e.target.checked ? '' : '0.65';
+        }
+      });
+
+      formEl.addEventListener('submit', (e) => {
         e.preventDefault();
         const deductions = [];
         let includedDessert = false;

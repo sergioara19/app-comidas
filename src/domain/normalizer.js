@@ -143,3 +143,119 @@ export function formatQuantity(num, unit = '') {
   const n = formatNumber(num);
   return unit ? `${n} ${unit}`.trim() : n;
 }
+
+export const INGREDIENT_UNITS = [
+  'uds',
+  'g',
+  'kg',
+  'ml',
+  'L',
+  'paquetes',
+  'cajas',
+  'botes',
+  'latas',
+  'bolsas',
+  'packs',
+  'dientes',
+  'rebanadas',
+  'lonchas',
+  'cucharadas',
+  'al gusto',
+];
+
+const UNIT_ALIASES = {
+  ud: 'uds',
+  uds: 'uds',
+  unidad: 'uds',
+  unidades: 'uds',
+  g: 'g',
+  gr: 'g',
+  gramo: 'g',
+  gramos: 'g',
+  kg: 'kg',
+  kilo: 'kg',
+  kilos: 'kg',
+  ml: 'ml',
+  l: 'L',
+  litro: 'L',
+  litros: 'L',
+  paquete: 'paquetes',
+  paquetes: 'paquetes',
+  caja: 'cajas',
+  cajas: 'cajas',
+  bote: 'botes',
+  botes: 'botes',
+  lata: 'latas',
+  latas: 'latas',
+  bolsa: 'bolsas',
+  bolsas: 'bolsas',
+  pack: 'packs',
+  packs: 'packs',
+  diente: 'dientes',
+  dientes: 'dientes',
+  rebanada: 'rebanadas',
+  rebanadas: 'rebanadas',
+  loncha: 'lonchas',
+  lonchas: 'lonchas',
+  cda: 'cucharadas',
+  cdas: 'cucharadas',
+  cucharada: 'cucharadas',
+  cucharadas: 'cucharadas',
+  'al gusto': 'al gusto',
+};
+
+const SINGULAR_UNIT_MAP = {
+  uds: 'ud',
+  paquetes: 'paquete',
+  cajas: 'caja',
+  botes: 'bote',
+  latas: 'lata',
+  bolsas: 'bolsa',
+  packs: 'pack',
+  dientes: 'diente',
+  rebanadas: 'rebanada',
+  lonchas: 'loncha',
+  cucharadas: 'cucharada',
+};
+
+export function normalizeUnitChoice(rawUnit = '') {
+  const trimmed = String(rawUnit || '').trim();
+  if (!trimmed) return 'uds';
+  const key = stripAccents(trimmed).toLowerCase();
+  return UNIT_ALIASES[key] || trimmed;
+}
+
+export function getSmartUnitStep(unit = '', currentNum = 0) {
+  const norm = normalizeUnitChoice(unit);
+  if (norm === 'ml') return currentNum > 0 && currentNum <= 50 ? 10 : 50;
+  if (norm === 'g') return currentNum > 0 && currentNum <= 50 ? 10 : 50;
+  if (norm === 'kg' || norm === 'L') return 0.5;
+  return 1;
+}
+
+export function parseIngredientQtyParts(qtyText = '', fallbackUnit = 'uds') {
+  const raw = String(qtyText || '').trim();
+  if (!raw) {
+    return { num: 1, unit: normalizeUnitChoice(fallbackUnit) };
+  }
+  if (/^al gusto$/i.test(raw)) {
+    return { num: 1, unit: 'al gusto' };
+  }
+  const parsed = parseQuantityText(raw);
+  const hasLeadingNumber = /^\d/.test(raw);
+  if (!hasLeadingNumber) {
+    return { num: 1, unit: normalizeUnitChoice(raw) };
+  }
+  return {
+    num: parsed.num > 0 ? parsed.num : 1,
+    unit: normalizeUnitChoice(parsed.unit || fallbackUnit),
+  };
+}
+
+export function formatIngredientQtyParts(num, unit = 'uds') {
+  const normUnit = normalizeUnitChoice(unit);
+  if (normUnit === 'al gusto') return 'al gusto';
+  const cleanNum = Number.isFinite(Number(num)) && Number(num) > 0 ? Math.round(Number(num) * 100) / 100 : 1;
+  const displayUnit = cleanNum === 1 && SINGULAR_UNIT_MAP[normUnit] ? SINGULAR_UNIT_MAP[normUnit] : normUnit;
+  return `${formatNumber(cleanNum)} ${displayUnit}`.trim();
+}

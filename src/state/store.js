@@ -240,6 +240,51 @@ class AppStore {
   }
 
   /**
+   * Actualiza o elimina un ingrediente concreto dentro de un plato de Comida (1º/2º) o Cena.
+   * Si `patch` es null, quita ese ingrediente del plato.
+   */
+  updateDishIngredient(dayId, slotId, { courseKey = null, dishIndex = 0, ingIndex = 0, patch = null } = {}) {
+    if (!this.state.menu[dayId]) return;
+
+    const applyOnDish = (dish) => {
+      if (!dish || !Array.isArray(dish.ingredients)) return dish;
+      if (ingIndex < 0 || ingIndex >= dish.ingredients.length) return dish;
+      const nextIngs = dish.ingredients.map((i) => ({ ...i }));
+      if (!patch) {
+        nextIngs.splice(ingIndex, 1);
+      } else {
+        const prev = nextIngs[ingIndex];
+        nextIngs[ingIndex] = {
+          name: patch.name !== undefined ? String(patch.name).trim() || prev.name : prev.name,
+          qty: patch.qty !== undefined ? String(patch.qty).trim() : prev.qty,
+          frozen: patch.frozen !== undefined ? Boolean(patch.frozen) : Boolean(prev.frozen),
+        };
+      }
+      return { ...dish, ingredients: nextIngs };
+    };
+
+    if (slotId === 'comida' && (courseKey === 'first' || courseKey === 'second')) {
+      const current = ensureLunchStructure(this.state.menu[dayId].comida);
+      if (!current) return;
+      const list = getCourseDishes(current[courseKey]);
+      if (dishIndex < 0 || dishIndex >= list.length) return;
+      list[dishIndex] = applyOnDish(list[dishIndex]);
+      current[courseKey] = packCourseDishes(list);
+      this.state.menu[dayId].comida = current;
+      this._emit(['menu']);
+      return;
+    }
+
+    if (slotId === 'cena') {
+      const { dishes, dessert } = getDinnerStructure(this.state.menu[dayId].cena);
+      if (dishIndex < 0 || dishIndex >= dishes.length) return;
+      dishes[dishIndex] = applyOnDish(dishes[dishIndex]);
+      this.state.menu[dayId].cena = packDinnerStructure(dishes, dessert);
+      this._emit(['menu']);
+    }
+  }
+
+  /**
    * Guarda o quita el postre de Comida o de Cena (admite varios productos para descontar del stock).
    */
   setDessert(dayId, slotId, dessertData) {
