@@ -229,10 +229,308 @@ export function getDishVariations({ dishName = '', ingredients = [] }) {
 }
 
 /**
- * Construye enlaces verificados a portales gastronómicos españoles de referencia
- * para ver la elaboración paso a paso de cualquier receta o variación.
+ * Enlaces directos verificados a artículos paso a paso reales en portales españoles
+ * de referencia (Recetas de Rechupete / ABC y RecetasGratis / El Periódico).
+ */
+const DIRECT_RECIPE_LINKS = {
+  rec_pure_clasico: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/pure-de-verduras-receta-sana-facil-y-deliciosa/51083/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-pure-de-verduras-facil-y-sabroso-72356.html',
+      primary: false,
+    },
+  ],
+  rec_salteado_verduras: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/wok-de-verduras-crujientes-receta-facil-sana-y-rapida-lo-tiene-todo/171100/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-wok-de-verduras-53332.html',
+      primary: false,
+    },
+  ],
+  rec_tortilla_verduras: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/como-preparar-una-tortilla-vegetal-o-con-verduras/9967/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-tortilla-de-verduras-73984.html',
+      primary: false,
+    },
+  ],
+  rec_crema_especiada: [
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-crema-de-calabaza-y-zanahoria-con-jengibre-66352.html',
+      primary: true,
+    },
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/cremas-saludables-para-disfrutar-de-las-verduras-las-mejores-recetas-para-todo-el-ano/175411/',
+      primary: false,
+    },
+  ],
+  rec_verduras_asadas: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/como-hacer-verduras-asadas-o-al-horno-consejos-para-que-queden-perfectas/27244/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-verduras-asadas-al-horno-con-patatas-64547.html',
+      primary: false,
+    },
+  ],
+  rec_tortitas_verdura: [
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-tortitas-de-calabacin-y-zanahoria-una-idea-de-cena-facil-sana-y-buenisima-78854.html',
+      primary: true,
+    },
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/tortitas-de-brocoli-tres-recetas-distintas-para-que-no-te-aburras-del-brocoli/155672/',
+      primary: false,
+    },
+  ],
+  rec_pisto_huevos: [
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-pisto-manchego-con-huevo-frito-el-guiso-con-verduras-de-la-huerta-mas-facil-y-sabroso-78769.html',
+      primary: true,
+    },
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/pisto-riojano-una-receta-de-verduras-con-huevo-cremosa-y-muy-facil/169903/',
+      primary: false,
+    },
+  ],
+  rec_tortilla_patata: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/tortilla-de-patatas-espanola-receta-paso-a-paso/5182/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-tortilla-de-patatas-espanola-75075.html',
+      primary: false,
+    },
+  ],
+  rec_pollo_limon_arroz: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/pollo-al-limon/18726/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-pechuga-de-pollo-al-limon-50936.html',
+      primary: false,
+    },
+  ],
+  rec_arroz_cubana: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/arroz-a-la-cubana/14140/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-arroz-a-la-cubana-con-platano-51629.html',
+      primary: false,
+    },
+  ],
+  rec_garbanzos_atun: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/ensalada-de-garbanzos/11459/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-ensalada-de-garbanzos-con-atun-y-huevo-duro-61520.html',
+      primary: false,
+    },
+  ],
+  rec_macarrones_atun: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/macarrones-con-atun-y-tomate/33440/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-macarrones-con-atun-y-tomate-72442.html',
+      primary: false,
+    },
+  ],
+  rec_lentejas_arroz: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/lentejas-con-arroz-una-receta-perfecta-y-muy-nutritiva/112329/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-lentejas-con-arroz-73629.html',
+      primary: false,
+    },
+  ],
+  rec_merluza_salsa_verde: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/merluza-en-salsa-verde-a-la-vasca-receta/4445/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-merluza-en-salsa-verde-de-la-abuela-75073.html',
+      primary: false,
+    },
+  ],
+  rec_guisantes_jamon_huevo: [
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-guisantes-encebollados-con-huevo-66306.html',
+      primary: true,
+    },
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/receta-de-ensalada-de-guisantes-manzana-y-huevos-escalfados/1880/',
+      primary: false,
+    },
+  ],
+  rec_salmon_horno_patata: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/salmon-en-papillote-al-horno-una-receta-facil-y-deliciosa/106496/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-salmon-en-papillote-al-horno-66745.html',
+      primary: false,
+    },
+  ],
+  rec_arroz_tres_delicias: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/arroz-frito-tres-delicias-receta-paso-a-paso/8163/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-arroz-tres-delicias-con-verduras-78399.html',
+      primary: false,
+    },
+  ],
+  rec_patatas_guisadas_pollo: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/guiso-de-pollo-con-patatas-con-salsa-melosa-sin-harina/176723/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-pollo-guisado-con-patatas-51512.html',
+      primary: false,
+    },
+  ],
+  rec_garbanzos_espinacas_huevo: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/potaje-garbanzos-verduras/18346/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-potaje-de-garbanzos-andaluz-74306.html',
+      primary: false,
+    },
+  ],
+  rec_fajitas_pollo: [
+    {
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: 'https://www.abc.es/recetasderechupete/fajitas-mexicanas-de-pollo-con-verduras-chicken-fajitas/10046/',
+      primary: true,
+    },
+    {
+      site: 'RecetasGratis',
+      short: 'RecetasGratis',
+      url: 'https://recetas.elperiodico.com/receta-de-fajitas-de-pollo-con-chipotle-76606.html',
+      primary: false,
+    },
+  ],
+};
+
+// Alias para las variaciones dinámicas de verduras
+DIRECT_RECIPE_LINKS.dyn_salteado = DIRECT_RECIPE_LINKS.rec_salteado_verduras;
+DIRECT_RECIPE_LINKS.dyn_tortilla = DIRECT_RECIPE_LINKS.rec_tortilla_verduras;
+DIRECT_RECIPE_LINKS.dyn_crema_especiada = DIRECT_RECIPE_LINKS.rec_crema_especiada;
+DIRECT_RECIPE_LINKS.dyn_asado = DIRECT_RECIPE_LINKS.rec_verduras_asadas;
+
+/**
+ * Devuelve enlaces DIRECTOS al artículo paso a paso de cada receta
+ * (y solo recurre a búsqueda filtrada si en el futuro se añade una receta sin URL directa).
  */
 export function getRecipeExternalLinks(recipe) {
+  const id = typeof recipe === 'object' && recipe ? recipe.id : null;
+  if (id && DIRECT_RECIPE_LINKS[id]) {
+    return DIRECT_RECIPE_LINKS[id];
+  }
+
   const rawName = typeof recipe === 'string' ? recipe : recipe?.searchQuery || recipe?.name || '';
   const query = rawName
     .replace(/\([^)]*\)/g, '')
@@ -241,26 +539,19 @@ export function getRecipeExternalLinks(recipe) {
     .trim();
 
   if (!query) return [];
-  const encodedPath = encodeURIComponent(query);
   const encodedQuery = encodeURIComponent(query);
 
   return [
     {
-      site: 'Directo al Paladar',
-      short: 'Directo al Paladar',
-      url: `https://www.directoalpaladar.com/buscar/${encodedPath}`,
-      primary: true,
-    },
-    {
       site: 'RecetasGratis',
       short: 'RecetasGratis',
       url: `https://www.recetasgratis.net/busqueda?q=${encodedQuery}`,
-      primary: false,
+      primary: true,
     },
     {
-      site: 'Cookpad',
-      short: 'Cookpad',
-      url: `https://cookpad.com/es/buscar/${encodedPath}`,
+      site: 'Recetas de Rechupete',
+      short: 'Recetas de Rechupete',
+      url: `https://www.recetasderechupete.com/?s=${encodedQuery}`,
       primary: false,
     },
   ];
