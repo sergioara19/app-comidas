@@ -629,12 +629,21 @@ function renderFullWeekContent(state, todayId) {
 
         return `
           <section class="week-day-group">
-            <div class="week-day-label">
-              <span>${day.label}</span>
-              ${day.id === todayId ? '<span class="chip chip--brand" style="padding:1px 7px; font-size:10.5px;">Hoy</span>' : ''}
-            </div>
+            <button
+              type="button"
+              class="week-day-label"
+              data-action="open-week-day"
+              data-day="${day.id}"
+              style="width:100%; justify-content:space-between; cursor:pointer; padding:2px 2px;"
+            >
+              <span style="display:inline-flex; align-items:center; gap:6px;">
+                <span>${day.label}</span>
+                ${day.id === todayId ? '<span class="chip chip--brand" style="padding:1px 7px; font-size:10.5px;">Hoy</span>' : ''}
+              </span>
+              <span style="font-size:11.5px; font-weight:650; color:var(--brand-hover);">Ver día ›</span>
+            </button>
             <div class="week-mini-row">
-              <button type="button" class="week-mini-card" data-action="jump-day-meal" data-day="${day.id}" data-slot="comida">
+              <button type="button" class="week-mini-card" data-action="week-edit-meal" data-day="${day.id}" data-slot="comida">
                 <span class="week-mini-slot">
                   <span>☀️ Comida</span>
                   ${lunchFrozen ? '<span title="Lleva congelados">❄️</span>' : ''}
@@ -650,7 +659,7 @@ function renderFullWeekContent(state, todayId) {
                 }
               </button>
 
-              <button type="button" class="week-mini-card" data-action="jump-day-meal" data-day="${day.id}" data-slot="cena">
+              <button type="button" class="week-mini-card" data-action="week-edit-meal" data-day="${day.id}" data-slot="cena">
                 <span class="week-mini-slot">
                   <span>🌙 Cena</span>
                   ${dinnerFrozen ? '<span title="Lleva congelados">❄️</span>' : ''}
@@ -695,10 +704,33 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
       return;
     }
 
-    if (action === 'jump-day-meal') {
+    if (action === 'open-week-day') {
       uiState.selectedDayId = btn.dataset.day;
       uiState.menuViewMode = 'day';
       uiState.rerender();
+      return;
+    }
+
+    if (action === 'week-edit-meal') {
+      const targetDay = btn.dataset.day;
+      const targetSlot = btn.dataset.slot;
+      if (targetSlot === 'comida') {
+        openSingleDishEditorSheet(store, {
+          dayId: targetDay,
+          slotId: 'comida',
+          courseKey: 'first',
+          dishIndex: 0,
+          mode: 'replace',
+        });
+      } else {
+        openSingleDishEditorSheet(store, {
+          dayId: targetDay,
+          slotId: 'cena',
+          courseKey: null,
+          dishIndex: 0,
+          mode: 'replace',
+        });
+      }
       return;
     }
 
@@ -1151,13 +1183,40 @@ function openSingleDishEditorSheet(
       })
       .join('');
 
-  const courseSwitchHtml =
-    isLunch && !isAddingExtra
+  const courseSwitchHtml = !isAddingExtra
+    ? isLunch
       ? `
       <div class="segmented">
         <button type="button" class="segmented__btn ${courseKey === 'first' ? 'is-active' : ''}" data-switch-course="first">1º plato</button>
         <button type="button" class="segmented__btn ${courseKey === 'second' ? 'is-active' : ''}" data-switch-course="second">2º plato</button>
         <button type="button" class="segmented__btn" data-switch-course="dessert">🍎 Postre</button>
+      </div>
+    `
+      : `
+      <div class="segmented">
+        <button type="button" class="segmented__btn is-active" data-switch-course="dinner-dish">🌙 Cena</button>
+        <button type="button" class="segmented__btn" data-switch-course="dinner-dessert">🍎 Postre</button>
+      </div>
+    `
+    : '';
+
+  const multiDishSwitchHtml =
+    !isAddingExtra && currentList.length > 1
+      ? `
+      <div class="filter-pills" style="margin-top:-4px;">
+        ${currentList
+          .map(
+            (d, i) => `
+          <button
+            type="button"
+            class="filter-pill ${i === dishIndex ? 'is-active' : ''}"
+            data-switch-dish-idx="${i}"
+          >
+            ${d.forWho ? `${escapeHtml(d.forWho)}: ` : `Plato ${i + 1}: `}${escapeHtml(d.name)}
+          </button>
+        `
+          )
+          .join('')}
       </div>
     `
       : '';
@@ -1166,6 +1225,7 @@ function openSingleDishEditorSheet(
     title: `${day.label} · ${titlePrefix}`,
     contentHtml: `
       ${courseSwitchHtml}
+      ${multiDishSwitchHtml}
       <datalist id="menu-stock-datalist">
         ${allStockNames.map((n) => `<option value="${escapeHtml(n)}"></option>`).join('')}
       </datalist>
@@ -1250,12 +1310,28 @@ function openSingleDishEditorSheet(
       body.querySelectorAll('[data-switch-course]').forEach((swBtn) => {
         swBtn.addEventListener('click', () => {
           const next = swBtn.dataset.switchCourse;
-          if (next === courseKey) return;
+          if (next === 'dinner-dish' || next === courseKey) return;
           if (next === 'dessert') {
-            openDessertEditorSheet(store, dayId);
+            openDessertEditorSheet(store, dayId, 'comida');
+          } else if (next === 'dinner-dessert') {
+            openDessertEditorSheet(store, dayId, 'cena');
           } else {
             openSingleDishEditorSheet(store, { dayId, slotId: 'comida', courseKey: next, dishIndex: 0 });
           }
+        });
+      });
+
+      body.querySelectorAll('[data-switch-dish-idx]').forEach((dBtn) => {
+        dBtn.addEventListener('click', () => {
+          const nextIdx = Number(dBtn.dataset.switchDishIdx);
+          if (nextIdx === dishIndex) return;
+          openSingleDishEditorSheet(store, {
+            dayId,
+            slotId,
+            courseKey,
+            dishIndex: nextIdx,
+            mode: 'replace',
+          });
         });
       });
 
@@ -1575,7 +1651,12 @@ function openDessertEditorSheet(store, dayId, slotId = 'comida') {
           <button type="button" class="segmented__btn is-active" data-switch-course="dessert">🍎 Postre</button>
         </div>
       `
-          : ''
+          : `
+        <div class="segmented">
+          <button type="button" class="segmented__btn" data-switch-course="dinner-dish">🌙 Cena</button>
+          <button type="button" class="segmented__btn is-active" data-switch-course="dessert">🍎 Postre</button>
+        </div>
+      `
       }
 
       <datalist id="dessert-stock-datalist">
@@ -1685,7 +1766,11 @@ function openDessertEditorSheet(store, dayId, slotId = 'comida') {
         swBtn.addEventListener('click', () => {
           const next = swBtn.dataset.switchCourse;
           if (next === 'dessert') return;
-          openSingleDishEditorSheet(store, { dayId, slotId: 'comida', courseKey: next, dishIndex: 0 });
+          if (next === 'dinner-dish') {
+            openSingleDishEditorSheet(store, { dayId, slotId: 'cena', courseKey: null, dishIndex: 0 });
+          } else {
+            openSingleDishEditorSheet(store, { dayId, slotId: 'comida', courseKey: next, dishIndex: 0 });
+          }
         });
       });
 
