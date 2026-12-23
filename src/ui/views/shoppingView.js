@@ -58,9 +58,19 @@ export function renderShoppingView(container, { store, uiState }) {
   const state = store.getState();
   const shoppingDays = state.settings.shoppingDays || ['lunes', 'jueves'];
   const includeQty = state.settings.listonicIncludeQuantities !== false;
+  const autoRestockLow = state.settings.autoRestockLowInventory !== false;
 
   const prediction = computePredictiveShoppingList(state, uiState.selectedShopCycleDayId);
-  const { cycles, activeCycle, upcomingCycle, autoItems, dismissedCount, coveredOkCount } = prediction;
+  const {
+    cycles,
+    activeCycle,
+    upcomingCycle,
+    menuAutoItems,
+    restockAutoItems,
+    autoItems,
+    dismissedCount,
+    coveredOkCount,
+  } = prediction;
   const manualItems = state.shoppingManualItems || [];
   const history = state.purchaseHistory || [];
   const frequentItems = getFrequentBoughtItems(history);
@@ -106,37 +116,44 @@ export function renderShoppingView(container, { store, uiState }) {
     <section class="cycle-banner">
       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
         <strong style="font-size:14.5px; color:var(--brand-hover);">
-          📅 Compra del ${escapeHtml(activeCycle.shopDayLabel)}
-          ${activeCycle.shopDayId === upcomingCycle.shopDayId ? ' (próxima)' : ''}
+          📅 ${
+            activeCycle.shopDayId === '__full_week__'
+              ? 'Compra de toda la semana'
+              : `Compra del ${escapeHtml(activeCycle.shopDayLabel)}${
+                  activeCycle.shopDayId === upcomingCycle.shopDayId ? ' (próxima)' : ''
+                }`
+          }
         </strong>
         <span class="chip chip--brand" style="font-size:11.5px;">Cubre: ${escapeHtml(activeCycle.coveredDaysFullLabel)}</span>
       </div>
 
-      ${
-        cycles.length > 1
-          ? `
-        <div class="filter-pills">
-          ${cycles
-            .map(
-              (c) => `
-            <button
-              type="button"
-              class="filter-pill ${c.shopDayId === activeCycle.shopDayId ? 'is-active' : ''}"
-              data-action="select-cycle"
-              data-day="${c.shopDayId}"
-            >
-              ${c.shopDayLabel} (${c.coveredDaysLabel})
-            </button>
-          `
-            )
-            .join('')}
-        </div>
-      `
-          : ''
-      }
+      <div class="filter-pills">
+        ${cycles
+          .map(
+            (c) => `
+          <button
+            type="button"
+            class="filter-pill ${c.shopDayId === activeCycle.shopDayId ? 'is-active' : ''}"
+            data-action="select-cycle"
+            data-day="${c.shopDayId}"
+          >
+            ${c.shopDayLabel} (${c.coveredDaysLabel})
+          </button>
+        `
+          )
+          .join('')}
+        <button
+          type="button"
+          class="filter-pill ${activeCycle.shopDayId === '__full_week__' ? 'is-active' : ''}"
+          data-action="select-cycle"
+          data-day="__full_week__"
+        >
+          📆 Toda la semana
+        </button>
+      </div>
 
       <div style="font-size:12.5px; color:var(--text-secondary);">
-        Detectados <strong>${autoItems.length}</strong> ingredientes necesarios del menú (${coveredOkCount} ingredientes ya cubiertos en tu stock).
+        <strong>${menuAutoItems.length}</strong> faltantes del menú · <strong>${restockAutoItems.length}</strong> reposición de stock bajo/agotado (${coveredOkCount} del menú ya cubiertos).
       </div>
     </section>
 
@@ -201,10 +218,10 @@ export function renderShoppingView(container, { store, uiState }) {
         : ''
     }
 
-    <!-- Lista automática predictiva -->
+    <!-- Lista automática predictiva del menú -->
     <section>
       <div class="section-head">
-        <h2 class="section-title">🤖 Faltantes del menú (${autoItems.length})</h2>
+        <h2 class="section-title">🤖 Faltantes del menú (${menuAutoItems.length})</h2>
         ${
           dismissedCount > 0
             ? `<button type="button" class="btn btn--xs btn--soft" data-action="restore-dismissed">Restaurar ${dismissedCount} oculto${dismissedCount > 1 ? 's' : ''}</button>`
@@ -214,8 +231,8 @@ export function renderShoppingView(container, { store, uiState }) {
 
       <div class="stock-list">
         ${
-          autoItems.length
-            ? autoItems
+          menuAutoItems.length
+            ? menuAutoItems
                 .map(
                   (item) => `
               <div class="shop-item ${item.checked ? 'is-checked' : ''}">
@@ -254,12 +271,72 @@ export function renderShoppingView(container, { store, uiState }) {
                 )
                 .join('')
             : `
-          <div class="card card--soft" style="text-align:center; padding:16px; font-size:13px; color:var(--ok);">
-            🎉 ¡Tienes todo cubierto en casa para los platos de ${escapeHtml(activeCycle.coveredDaysFullLabel)}!
+          <div class="card card--soft" style="text-align:center; padding:14px; font-size:13px; color:var(--ok);">
+            🎉 ¡Tienes cubiertos todos los ingredientes del menú de ${escapeHtml(activeCycle.coveredDaysFullLabel)}!
           </div>
         `
         }
       </div>
+    </section>
+
+    <!-- Reposición automática de Despensa (incl. productos de hogar), Nevera y Congelador -->
+    <section>
+      <div class="section-head">
+        <h2 class="section-title">📦 Reposición stock bajo / agotado (${restockAutoItems.length})</h2>
+        <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:650; color:var(--text-secondary); cursor:pointer;">
+          <input type="checkbox" id="chk-auto-restock-low" ${autoRestockLow ? 'checked' : ''} style="accent-color:var(--ok);" />
+          Auto
+        </label>
+      </div>
+
+      ${
+        !autoRestockLow
+          ? '<p class="helper-note" style="margin:0;">Reposición automática desactivada. Actívala para añadir aquí cualquier producto de Despensa, Nevera o Congelador en estado <strong>Poco</strong> o <strong>Agotado</strong>.</p>'
+          : restockAutoItems.length
+          ? `
+        <div class="stock-list">
+          ${restockAutoItems
+            .map(
+              (item) => `
+            <div class="shop-item ${item.checked ? 'is-checked' : ''}">
+              <button
+                type="button"
+                class="check-circle ${item.checked ? 'is-checked' : ''}"
+                data-action="toggle-auto"
+                data-key="${escapeHtml(item.key)}"
+                aria-label="Marcar ${escapeHtml(item.name)}"
+              >
+                ${item.checked ? '✓' : ''}
+              </button>
+              <div class="shop-item__body">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                  <span class="shop-item__name">${LOC_ICON[item.location] || '🥫'} ${escapeHtml(item.name)}</span>
+                  <span class="chip ${item.severity === 'missing' ? 'chip--danger' : 'chip--warn'}" style="font-size:11px; padding:2px 8px;">
+                    ${escapeHtml(item.qtyLabel)}
+                  </span>
+                </div>
+                <div class="shop-item__reason">
+                  <strong>${escapeHtml(item.reason)}</strong> · Reponer para la próxima compra
+                </div>
+              </div>
+              <button
+                type="button"
+                class="icon-btn icon-btn--sm"
+                data-action="dismiss-auto"
+                data-key="${escapeHtml(item.key)}"
+                title="Ocultar de esta lista"
+                aria-label="Ocultar"
+              >
+                ✕
+              </button>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      `
+          : '<div class="card card--soft" style="text-align:center; padding:13px; font-size:12.5px; color:var(--text-secondary);">✅ No hay otros productos en Poco o Agotado en Despensa, Nevera o Congelador.</div>'
+      }
     </section>
 
     <!-- Productos extra / manuales -->
@@ -425,6 +502,13 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
     });
   }
 
+  const autoRestockToggle = container.querySelector('#chk-auto-restock-low');
+  if (autoRestockToggle) {
+    autoRestockToggle.addEventListener('change', (e) => {
+      store.updateSettings({ autoRestockLowInventory: e.target.checked });
+    });
+  }
+
   const manualForm = container.querySelector('#manual-shop-form');
   if (manualForm) {
     manualForm.addEventListener('submit', (e) => {
@@ -496,8 +580,16 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
     }
 
     if (action === 'restock-checked') {
-      const moved = store.restockCheckedItems(autoItems);
-      showToast(`${moved} producto${moved > 1 ? 's' : ''} guardado${moved > 1 ? 's' : ''} en stock e historial`, 'ok');
+      const res = store.restockCheckedItems(autoItems);
+      const parts = [];
+      if (res.byLoc.nevera) parts.push(`${res.byLoc.nevera} Nevera`);
+      if (res.byLoc.congelador) parts.push(`${res.byLoc.congelador} Congelador`);
+      if (res.byLoc.despensa) parts.push(`${res.byLoc.despensa} Despensa`);
+      showToast(
+        `Guardado (${res.total}): ${parts.join(', ')} + Historial`,
+        'ok',
+        4000
+      );
       return;
     }
 

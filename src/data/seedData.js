@@ -12,6 +12,7 @@ export function createSeedState() {
       shoppingDays: ['lunes', 'jueves'],
       familySize: 4,
       listonicIncludeQuantities: true,
+      autoRestockLowInventory: true,
     },
     // Plan semanal Lunes..Domingo -> { comida: { first, second, dessert }, cena: { name, ingredients } }
     menu: {
@@ -343,6 +344,8 @@ export function createSeedState() {
       { id: 'inv_40', name: 'Garbanzos cocidos', location: 'despensa', qty: 2, unit: 'botes', status: 'disponible', lowThreshold: 1 },
       { id: 'inv_41', name: 'Pan de molde', location: 'despensa', qty: 1, unit: 'pack', status: 'poco', lowThreshold: 1 },
       { id: 'inv_42', name: 'Atún en lata', location: 'despensa', qty: 4, unit: 'latas', status: 'disponible', lowThreshold: 2 },
+      { id: 'inv_43', name: 'Papel higiénico', location: 'despensa', qty: 1, unit: 'pack', status: 'poco', lowThreshold: 1 },
+      { id: 'inv_44', name: 'Detergente lavadora', location: 'despensa', qty: 1, unit: 'bote', status: 'disponible', lowThreshold: 1 },
     ],
 
     // Estado diario de descongelación, platos cocinados y compra manual

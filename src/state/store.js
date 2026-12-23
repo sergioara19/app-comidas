@@ -551,7 +551,11 @@ class AppStore {
       this._recordPurchaseHistory(boughtLog, 'app');
       this._emit();
     }
-    return boughtLog.length;
+    const byLoc = { nevera: 0, congelador: 0, despensa: 0 };
+    boughtLog.forEach((b) => {
+      if (byLoc[b.location] !== undefined) byLoc[b.location] += 1;
+    });
+    return { total: boughtLog.length, byLoc };
   }
 
   /**

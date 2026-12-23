@@ -61,12 +61,26 @@ export function getNextShoppingCycle(shoppingDays, now = new Date()) {
 
 /**
  * Motor predictivo: analiza 1º, 2º, Postre de Comidas y Cenas en el ciclo seleccionado
- * y los cruza contra el stock actual.
+ * (o la semana completa si selectedShopDayId === '__full_week__') y los cruza contra el stock actual.
+ * Además añade automáticamente los productos en estado "Agotado" o "Poco" de Despensa, Nevera
+ * y Congelador que no figuren ya en los platos del menú (ej. detergente, papel, café, básicos).
  */
 export function computePredictiveShoppingList(state, selectedShopDayId = null, now = new Date()) {
   const { cycles, upcoming } = getNextShoppingCycle(state.settings.shoppingDays, now);
+  const fullWeekCycle = {
+    shopDayId: '__full_week__',
+    shopDayLabel: 'Semana completa',
+    nextShopDayId: upcoming.shopDayId,
+    nextShopDayLabel: upcoming.shopDayLabel,
+    coveredDayIds: DAYS.map((d) => d.id),
+    coveredDaysLabel: 'Lun–Dom',
+    coveredDaysFullLabel: 'Toda la semana (Lunes a Domingo)',
+  };
+
   const activeCycle =
-    cycles.find((c) => c.shopDayId === selectedShopDayId) || upcoming;
+    selectedShopDayId === '__full_week__'
+      ? fullWeekCycle
+      : cycles.find((c) => c.shopDayId === selectedShopDayId) || upcoming;
 
   const aggregated = new Map();
 
@@ -183,14 +197,75 @@ export function computePredictiveShoppingList(state, selectedShopDayId = null, n
     return a.name.localeCompare(b.name, 'es');
   });
 
-  const visibleAutoItems = autoItems.filter((i) => !i.dismissed);
-  const dismissedCount = autoItems.length - visibleAutoItems.length;
+  // 3. Reposición automática de stock bajo o agotado (Despensa —incluidos no alimentarios—, Nevera y Congelador)
+  const includeLowStock = state.settings.autoRestockLowInventory !== false;
+  const menuKeys = new Set(autoItems.map((i) => i.key));
+  const restockItems = [];
+
+  if (includeLowStock) {
+    (state.inventory || []).forEach((stock) => {
+      const isOut = stock.status === 'agotado' || stock.qty <= 0;
+      const isLow = stock.status === 'poco';
+      if (!isOut && !isLow) return;
+
+      const key = normalizeName(stock.name);
+      if (!key || menuKeys.has(key)) return;
+      // Evitar duplicados por si el usuario tuviera dos registros parecidos
+      if (restockItems.some((r) => r.key === key)) return;
+
+      const restockQty = Math.max(1, (stock.lowThreshold || 1) * 2);
+      const qtyLabel = formatQuantity(restockQty, stock.unit || 'ud');
+      const locName =
+        stock.location === 'despensa'
+          ? 'Despensa'
+          : stock.location === 'congelador'
+          ? 'Congelador'
+          : 'Nevera';
+
+      restockItems.push({
+        key,
+        name: stock.name,
+        qtyLabel,
+        frozen: stock.location === 'congelador',
+        location: stock.location || 'despensa',
+        source: 'restock',
+        severity: isOut ? 'missing' : 'low',
+        reason: isOut
+          ? `Agotado en ${locName}`
+          : `Queda poco en ${locName} (${formatQuantity(stock.qty, stock.unit)})`,
+        mealContext: `Reposición de ${locName}`,
+        usages: [],
+        checked: Boolean(state.shoppingCheckedAuto[key]),
+        dismissed: Boolean(state.shoppingDismissedAuto[key]),
+      });
+    });
+
+    restockItems.sort((a, b) => {
+      if (a.checked !== b.checked) return a.checked ? 1 : -1;
+      // Priorizar Despensa y productos agotados
+      if (a.severity !== b.severity) return a.severity === 'missing' ? -1 : 1;
+      if (a.location !== b.location) {
+        if (a.location === 'despensa') return -1;
+        if (b.location === 'despensa') return 1;
+      }
+      return a.name.localeCompare(b.name, 'es');
+    });
+  }
+
+  const visibleMenuItems = autoItems.filter((i) => !i.dismissed);
+  const visibleRestockItems = restockItems.filter((i) => !i.dismissed);
+  const allVisibleAutoItems = [...visibleMenuItems, ...visibleRestockItems];
+  const dismissedCount =
+    autoItems.length - visibleMenuItems.length + (restockItems.length - visibleRestockItems.length);
 
   return {
     cycles,
+    fullWeekCycle,
     activeCycle,
     upcomingCycle: upcoming,
-    autoItems: visibleAutoItems,
+    menuAutoItems: visibleMenuItems,
+    restockAutoItems: visibleRestockItems,
+    autoItems: allVisibleAutoItems,
     dismissedCount,
     coveredOkCount: coveredOkItems.length,
   };

@@ -22,7 +22,7 @@ const KEYWORD_TO_LOCATION = [
     location: 'nevera',
   },
   {
-    pattern: /arroz|pasta|macarron|espagueti|fideo|lenteja|garbanzo|alubia|caldo|aceite|vinagre|sal|azucar|harina|cafe|cacao|galleta|cereal|pan|tostada|tomate frito|atun|conserva|lata|bote|papel|detergente|servilleta|patata|cebolla|ajo|agua|zumo|vino|cerveza|fruto seco|nuez|almendra/i,
+    pattern: /arroz|pasta|macarron|espagueti|fideo|lenteja|garbanzo|alubia|caldo|aceite|vinagre|sal|azucar|harina|cafe|cacao|galleta|cereal|pan|tostada|tomate frito|atun|conserva|lata|bote|papel|detergente|suavizante|lavavajillas|fairy|lejia|fregasuelos|limpiacristales|estropajo|bayeta|basura|servilleta|champu|gel|jabon|dentifrico|pasta de dientes|cepillo|desodorante|panal|toallita|aluminio|film|pila|patata|cebolla|ajo|agua|zumo|vino|cerveza|fruto seco|nuez|almendra/i,
     location: 'despensa',
   },
 ];

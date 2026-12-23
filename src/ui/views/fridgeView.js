@@ -61,6 +61,12 @@ export function renderFridgeView(container, { store, uiState }) {
       </button>
     </div>
 
+    ${
+      activeLocation === 'despensa'
+        ? '<div class="helper-note">🥫 Aquí puedes guardar alimentos secos y también <strong>productos de hogar, limpieza o higiene</strong> (papel, detergente, gel...). Lo que pase a <strong>Poco</strong> o <strong>Agotado</strong> se añade automáticamente a <strong>Compra</strong>.</div>'
+        : ''
+    }
+
     <div class="filter-pills" role="group" aria-label="Filtrar por estado">
       ${[
         { id: 'todos', label: 'Todos' },
@@ -211,7 +217,11 @@ export function openStockEditorSheet(store, existing, defaultLocation = 'nevera'
         <div class="field">
           <label for="stock-name">Producto</label>
           <input id="stock-name" class="input" type="text" required placeholder="${
-            defaultLocation === 'congelador' ? 'Ej. Lomos de merluza, Croquetas caseras...' : 'Ej. Caldo de pollo'
+            defaultLocation === 'congelador'
+              ? 'Ej. Lomos de merluza, Croquetas caseras...'
+              : defaultLocation === 'despensa'
+              ? 'Ej. Caldo de pollo, Papel higiénico, Detergente...'
+              : 'Ej. Leche, Tomates, Yogures...'
           }" value="${escapeHtml(existing?.name || '')}" />
         </div>
 
