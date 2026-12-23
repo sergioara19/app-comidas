@@ -81,9 +81,9 @@ function splitNameAndQuantity(rawText) {
     return { name: sepMatch[1].trim(), qty: parsed.num || 1, unit: parsed.unit || 'uds', hasExplicitQty: true };
   }
 
-  // 3. Cantidad al principio: "2 L Leche", "500 g Pechuga de pollo", "4x Yogures", "3 manzanas"
+  // 3. Cantidad al principio: "2 L Leche", "4 paquetes galletas", "500 g Pechuga de pollo"
   const leadUnitMatch = text.match(
-    /^(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml|uds?|unidades?|packs?|botes?|bolsas?|latas?|bandejas?|cajas?|docenas?|tuppers?|x)\s+(?:de\s+)?(.+)$/i
+    /^(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml|uds?|unidades?|paquetes?|paq\.?|packs?|botes?|bolsas?|latas?|bandejas?|cajas?|docenas?|tuppers?|x)\s+(?:de\s+)?(.+)$/i
   );
   if (leadUnitMatch) {
     const num = parseFloat(leadUnitMatch[1].replace(',', '.'));
@@ -97,9 +97,9 @@ function splitNameAndQuantity(rawText) {
     return { name: leadNumMatch[2].trim(), qty: Number.isFinite(num) ? num : 1, unit: 'uds', hasExplicitQty: true };
   }
 
-  // 4. Cantidad al final sin separador: "Tomates 500 g", "Leche 2 L"
+  // 4. Cantidad al final sin separador: "Tomates 500 g", "Galletas 4 paquetes", "Leche 2 L"
   const trailUnitMatch = text.match(
-    /^(.+?)\s+(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml|uds?|unidades?|packs?|botes?|bolsas?|latas?|bandejas?|cajas?|tuppers?)$/i
+    /^(.+?)\s+(\d+(?:[.,]\d+)?)\s*(kg|kilos?|g|gr|gramos?|l|litros?|ml|uds?|unidades?|paquetes?|paq\.?|packs?|botes?|bolsas?|latas?|bandejas?|cajas?|tuppers?)$/i
   );
   if (trailUnitMatch) {
     const num = parseFloat(trailUnitMatch[2].replace(',', '.'));

@@ -651,7 +651,7 @@ function openEditManualItemSheet(store, item) {
         <div class="form-grid-2">
           <div class="field">
             <label for="em-qty">Cantidad y unidad</label>
-            <input id="em-qty" class="input" type="text" placeholder="Ej. 2 L, 500 g, 3 uds" value="${escapeHtml(item.qty || '1 ud')}" />
+            <input id="em-qty" class="input" type="text" placeholder="Ej. 4 paquetes, 2 L, 500 g" value="${escapeHtml(item.qty || '1 ud')}" />
           </div>
           <div class="field">
             <label for="em-loc">Al comprarlo, guardar en:</label>
@@ -862,6 +862,8 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
             .join('')}
           <datalist id="li-unit-list">
             <option value="uds"></option>
+            <option value="paquetes"></option>
+            <option value="cajas"></option>
             <option value="g"></option>
             <option value="kg"></option>
             <option value="L"></option>

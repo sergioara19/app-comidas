@@ -256,6 +256,8 @@ export function openStockEditorSheet(store, existing, defaultLocation = 'nevera'
             <input id="stock-unit" class="input" type="text" list="unit-suggestions" placeholder="uds, g, kg, L, tupper..." value="${escapeHtml(existing?.unit || 'uds')}" />
             <datalist id="unit-suggestions">
               <option value="uds"></option>
+              <option value="paquetes"></option>
+              <option value="cajas"></option>
               <option value="g"></option>
               <option value="kg"></option>
               <option value="L"></option>
