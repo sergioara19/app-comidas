@@ -1,7 +1,7 @@
 /* ==========================================================================
    MesaViva · Service Worker (Offline-First con revalidación sin caché HTTP obsoleta)
    ========================================================================== */
-const CACHE_NAME = 'mesaviva-pwa-v13';
+const CACHE_NAME = 'mesaviva-pwa-v14';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -12,10 +12,10 @@ const APP_SHELL_ASSETS = [
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
-  './src/styles/tokens.css?v=13',
-  './src/styles/base.css?v=13',
-  './src/styles/components.css?v=13',
-  './src/main.js?v=13',
+  './src/styles/tokens.css?v=14',
+  './src/styles/base.css?v=14',
+  './src/styles/components.css?v=14',
+  './src/main.js?v=14',
   './src/data/seedData.js',
   './src/state/store.js',
   './src/domain/constants.js',
@@ -26,6 +26,7 @@ const APP_SHELL_ASSETS = [
   './src/domain/listonicImporter.js',
   './src/domain/importParser.js',
   './src/domain/recipeEngine.js',
+  './src/services/firebaseConfig.js',
   './src/services/syncAdapter.js',
   './src/services/aiRecipeService.js',
   './src/ui/uiHelpers.js',

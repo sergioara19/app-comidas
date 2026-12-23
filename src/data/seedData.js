@@ -13,6 +13,7 @@ export function createSeedState() {
       familySize: 4,
       listonicIncludeQuantities: true,
       autoRestockLowInventory: true,
+      showListonicTools: true,
     },
     // Plan semanal Lunes..Domingo -> { comida: { first, second, dessert }, cena: { name, ingredients } }
     menu: {

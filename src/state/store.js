@@ -97,10 +97,12 @@ class AppStore {
     };
   }
 
-  _persist() {
+  _persist(changedSections = null, { skipCloud = false } = {}) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
-      syncAdapter.scheduleSync(this.state);
+      if (!skipCloud) {
+        syncAdapter.scheduleSync(this.state, changedSections);
+      }
     } catch (err) {
       console.error('No se pudo guardar en LocalStorage:', err);
     }
@@ -115,9 +117,19 @@ class AppStore {
     return () => this.listeners.delete(listener);
   }
 
-  _emit() {
-    this._persist();
+  _emit(changedSections = null, opts = {}) {
+    this._persist(changedSections, opts);
     this.listeners.forEach((fn) => fn(this.state));
+  }
+
+  /**
+   * Aplica cambios recibidos en tiempo real desde otro móvil familiar sin re-subir eco.
+   */
+  applyRemoteSection(_sectionName, sectionData) {
+    if (!sectionData || typeof sectionData !== 'object') return;
+    const patched = { ...this.state, ...sectionData };
+    this.state = this._mergeWithDefaults(patched);
+    this._emit(null, { skipCloud: true });
   }
 
   // -------------------- MENÚ --------------------
@@ -195,7 +207,7 @@ class AppStore {
 
     this.state.menu[dayId].comida =
       current.first || current.second || current.dessert ? current : null;
-    this._emit();
+    this._emit(['menu']);
   }
 
   /**
@@ -219,7 +231,7 @@ class AppStore {
       }
     }
     this.state.menu[dayId].cena = packCourseDishes(list);
-    this._emit();
+    this._emit(['menu']);
   }
 
   /**
@@ -316,12 +328,12 @@ class AppStore {
     }
     const current = Boolean(this.state.defrostDoneByDate[dateKey][itemKey]);
     this.state.defrostDoneByDate[dateKey][itemKey] = !current;
-    this._emit();
+    this._emit(['daily']);
   }
 
   markDefrostNotified(dateKey = getLocalDateKey()) {
     this.state.lastDefrostNotifiedDate = dateKey;
-    this._emit();
+    this._emit(['daily']);
   }
 
   // -------------------- INVENTARIO --------------------
@@ -438,7 +450,7 @@ class AppStore {
       set.add(dayId);
     }
     this.state.settings.shoppingDays = Array.from(set);
-    this._emit();
+    this._emit(['settings']);
   }
 
   addManualShoppingItem(name, qty = '1 ud', location = 'nevera') {
@@ -458,19 +470,19 @@ class AppStore {
         location,
       });
     }
-    this._emit();
+    this._emit(['shopping']);
   }
 
   toggleManualShoppingItem(id) {
     const item = this.state.shoppingManualItems.find((i) => i.id === id);
     if (!item) return;
     item.checked = !item.checked;
-    this._emit();
+    this._emit(['shopping']);
   }
 
   deleteManualShoppingItem(id) {
     this.state.shoppingManualItems = this.state.shoppingManualItems.filter((i) => i.id !== id);
-    this._emit();
+    this._emit(['shopping']);
   }
 
   /**
@@ -484,7 +496,7 @@ class AppStore {
     const nextNum = Math.max(step < 1 ? 0.5 : 1, Math.round((parsed.num + delta * step) * 100) / 100);
     const unit = parsed.unit || 'uds';
     item.qty = `${String(nextNum).replace('.', ',')} ${unit}`.trim();
-    this._emit();
+    this._emit(['shopping']);
   }
 
   /**
@@ -496,22 +508,22 @@ class AppStore {
     if (name !== undefined && String(name).trim()) item.name = String(name).trim();
     if (qty !== undefined) item.qty = String(qty).trim();
     if (location) item.location = location;
-    this._emit();
+    this._emit(['shopping']);
   }
 
   toggleAutoShoppingItem(key) {
     this.state.shoppingCheckedAuto[key] = !this.state.shoppingCheckedAuto[key];
-    this._emit();
+    this._emit(['shopping']);
   }
 
   dismissAutoShoppingItem(key) {
     this.state.shoppingDismissedAuto[key] = true;
-    this._emit();
+    this._emit(['shopping']);
   }
 
   restoreDismissedAutoItems() {
     this.state.shoppingDismissedAuto = {};
-    this._emit();
+    this._emit(['shopping']);
   }
 
   restockCheckedItems(autoItems = []) {
@@ -703,7 +715,7 @@ class AppStore {
 
   updateSettings(patch) {
     this.state.settings = { ...this.state.settings, ...patch };
-    this._emit();
+    this._emit(['settings']);
   }
 
   exportBackupJson() {

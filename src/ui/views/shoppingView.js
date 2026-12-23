@@ -59,6 +59,7 @@ export function renderShoppingView(container, { store, uiState }) {
   const shoppingDays = state.settings.shoppingDays || ['lunes', 'jueves'];
   const includeQty = state.settings.listonicIncludeQuantities !== false;
   const autoRestockLow = state.settings.autoRestockLowInventory !== false;
+  const showListonicTools = state.settings.showListonicTools !== false;
 
   const prediction = computePredictiveShoppingList(state, uiState.selectedShopCycleDayId);
   const {
@@ -85,34 +86,16 @@ export function renderShoppingView(container, { store, uiState }) {
   const listonicAssistantText = buildListonicAssistantText(autoItems, manualItems, includeQty);
 
   container.innerHTML = `
-    <!-- Configuración de días de supermercado -->
-    <section class="card">
-      <div class="section-head">
-        <h2 class="section-title">🛒 Días de supermercado</h2>
-        <span style="font-size:12px; color:var(--ok); font-weight:650;">${shoppingDays.length} día${shoppingDays.length > 1 ? 's' : ''}/sem</span>
-      </div>
-      <div class="shop-days-grid" role="group" aria-label="Seleccionar días de compra">
-        ${DAYS.map((d) => {
-          const active = shoppingDays.includes(d.id);
-          return `
-            <button
-              type="button"
-              class="shop-day-btn ${active ? 'is-active' : ''}"
-              data-action="toggle-shop-day"
-              data-day="${d.id}"
-              aria-pressed="${active}"
-            >
-              ${d.short}
-            </button>
-          `;
-        }).join('')}
-      </div>
-      <p style="margin:8px 0 0; font-size:12px; color:var(--text-secondary);">
-        Toca los días en los que vas a comprar. La app calcula automáticamente qué falta para cubrir hasta la siguiente compra.
-      </p>
+    <!-- Añadir producto rápido (siempre arriba para anotar al vuelo) -->
+    <section class="card" style="padding:11px 12px;">
+      <form id="manual-shop-form" style="display:flex; gap:6px;">
+        <input type="text" id="manual-shop-name" class="input" placeholder="Añadir a la compra (ej. Leche, Galletas...)" style="flex:1.6 1 0; min-height:42px;" required />
+        <input type="text" id="manual-shop-qty" class="input" placeholder="Cant." style="flex:0.65 1 0; min-height:42px;" />
+        <button type="submit" class="btn btn--primary btn--sm" style="min-height:42px; min-width:44px;" aria-label="Añadir">+</button>
+      </form>
     </section>
 
-    <!-- Selector de ciclo predictivo -->
+    <!-- Selector de ciclo predictivo + acceso compacto opcional a Listonic -->
     <section class="cycle-banner">
       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
         <strong style="font-size:14.5px; color:var(--brand-hover);">
@@ -124,7 +107,14 @@ export function renderShoppingView(container, { store, uiState }) {
                 }`
           }
         </strong>
-        <span class="chip chip--brand" style="font-size:11.5px;">Cubre: ${escapeHtml(activeCycle.coveredDaysFullLabel)}</span>
+        <div style="display:flex; align-items:center; gap:6px;">
+          ${
+            showListonicTools
+              ? `<button type="button" class="btn btn--xs btn--soft-ok" data-action="open-listonic-hub" title="Enviar o importar con Listonic">📲 Listonic</button>`
+              : ''
+          }
+          <span class="chip chip--brand" style="font-size:11.5px;">${totalPending} pendientes</span>
+        </div>
       </div>
 
       <div class="filter-pills">
@@ -152,68 +142,101 @@ export function renderShoppingView(container, { store, uiState }) {
         </button>
       </div>
 
-      <div style="font-size:12.5px; color:var(--text-secondary);">
-        <strong>${menuAutoItems.length}</strong> faltantes del menú · <strong>${restockAutoItems.length}</strong> reposición de stock bajo/agotado (${coveredOkCount} del menú ya cubiertos).
+      <div style="font-size:12px; color:var(--text-secondary);">
+        Cubre <strong>${escapeHtml(activeCycle.coveredDaysFullLabel)}</strong> · ${menuAutoItems.length} del menú · ${restockAutoItems.length} de reposición (${coveredOkCount} ya cubiertos).
       </div>
-    </section>
 
-    <!-- Sincronización bidireccional con Listonic -->
-    <section class="listonic-card">
-      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
-        <div>
-          <strong style="font-size:14.5px; color:var(--ok);">📲 Conectar con Listonic</strong>
-          <div style="font-size:12px; color:#2b5c47;">
-            ${totalPending} producto${totalPending === 1 ? '' : 's'} pendiente${totalPending === 1 ? '' : 's'} para enviar · o importa lo comprado
-          </div>
+      <details style="font-size:12px; color:var(--text-secondary);">
+        <summary style="cursor:pointer; font-weight:650; color:var(--text-primary);">⚙️ Configurar días de supermercado (${shoppingDays.length}/sem)</summary>
+        <div class="shop-days-grid" role="group" aria-label="Seleccionar días de compra" style="margin-top:8px;">
+          ${DAYS.map((d) => {
+            const active = shoppingDays.includes(d.id);
+            return `
+              <button
+                type="button"
+                class="shop-day-btn ${active ? 'is-active' : ''}"
+                data-action="toggle-shop-day"
+                data-day="${d.id}"
+                aria-pressed="${active}"
+              >
+                ${d.short}
+              </button>
+            `;
+          }).join('')}
         </div>
-        <label style="display:flex; align-items:center; gap:5px; font-size:12px; font-weight:600; color:#2b5c47; cursor:pointer;">
-          <input type="checkbox" id="chk-listonic-qty" ${includeQty ? 'checked' : ''} style="accent-color:var(--ok);" />
-          Cantidades
-        </label>
-      </div>
-
-      <button type="button" class="btn btn--ok btn--sm btn--block" data-action="copy-listonic-assistant" ${totalPending === 0 ? 'disabled' : ''}>
-        🤖 Copiar para Asistente de Listonic (separados 1 a 1)
-      </button>
-
-      <div class="btn-row">
-        <button type="button" class="btn btn--soft-ok btn--sm" data-action="copy-listonic" ${totalPending === 0 ? 'disabled' : ''}>
-          📋 Copiar 1 por línea
-        </button>
-        <button type="button" class="btn btn--soft-ok btn--sm" data-action="share-listonic" ${totalPending === 0 ? 'disabled' : ''}>
-          📤 Compartir
-        </button>
-      </div>
-
-      <div class="helper-note" style="background:rgba(255,255,255,0.78); font-size:11.5px; color:#224c3a; padding:8px 10px;">
-        <strong>💡 Para que Listonic los añada como productos independientes:</strong><br/>
-        • <strong>En la app móvil:</strong> pulsa <em>Copiar para Asistente</em> → abre Listonic → toca <strong>Asistente</strong> (barra inferior) → <strong>Pegar y enviar</strong> → <em>Añadir productos</em>.<br/>
-        • <strong>O vía web (sincroniza con tu app):</strong> copia <em>1 por línea</em> y pega en <a href="https://app.listonic.com" target="_blank" rel="noopener noreferrer" style="color:var(--ok); font-weight:700;">app.listonic.com ↗</a>.<br/>
-        <span style="opacity:0.85;">(El botón "Compartir" directo en Android suele juntar todo en un solo artículo por limitación de Listonic).</span>
-      </div>
-
-      <button type="button" class="btn btn--soft-brand btn--sm btn--block" data-action="open-import-listonic" style="background:rgba(255,255,255,0.92);">
-        📥 Importar desde Listonic (a Compra o a Stock)
-      </button>
-
-      ${
-        totalPending > 0
-          ? `
-        <details style="font-size:12px; color:#2b5c47;">
-          <summary style="cursor:pointer; font-weight:650;">Ver texto limpio para Listonic</summary>
-          <pre style="margin:7px 0 0; padding:9px 10px; background:rgba(255,255,255,0.85); border-radius:9px; border:1px solid var(--ok-border); font-family:ui-monospace,monospace; font-size:12px; white-space:pre-wrap; user-select:all;">${escapeHtml(listonicText)}</pre>
-        </details>
-      `
-          : ''
-      }
+      </details>
     </section>
 
     ${
       totalChecked > 0
         ? `
-      <button type="button" class="btn btn--primary btn--block" data-action="restock-checked">
+      <button type="button" class="btn btn--ok btn--block" data-action="restock-checked">
         ✅ Guardar ${totalChecked} comprado${totalChecked > 1 ? 's' : ''} en stock e historial
       </button>
+    `
+        : ''
+    }
+
+    <!-- Productos anotados manualmente / familia -->
+    ${
+      manualItems.length
+        ? `
+      <section>
+        <div class="section-head">
+          <h2 class="section-title">✍️ Anotados (${manualItems.length})</h2>
+        </div>
+
+        <div class="stock-list">
+          ${manualItems
+            .map(
+              (item) => `
+            <div class="shop-item ${item.checked ? 'is-checked' : ''}" style="align-items:center;">
+              <button
+                type="button"
+                class="check-circle ${item.checked ? 'is-checked' : ''}"
+                data-action="toggle-manual"
+                data-id="${item.id}"
+                aria-label="Marcar ${escapeHtml(item.name)}"
+              >
+                ${item.checked ? '✓' : ''}
+              </button>
+              <div class="shop-item__body">
+                <button
+                  type="button"
+                  class="shop-item__name"
+                  data-action="edit-manual"
+                  data-id="${item.id}"
+                  style="text-align:left;"
+                  title="Toca para editar nombre, cantidad o ubicación"
+                >
+                  ${escapeHtml(item.name)}
+                </button>
+                <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">
+                  ${LOC_ICON[item.location || 'nevera']} ${LOC_LABEL[item.location || 'nevera']} · toca para editar
+                </div>
+              </div>
+              <div class="stepper" aria-label="Cantidad de ${escapeHtml(item.name)}">
+                <button type="button" class="stepper__btn" data-action="dec-manual-qty" data-id="${item.id}" aria-label="Restar cantidad">−</button>
+                <button type="button" class="stepper__val" data-action="edit-manual" data-id="${item.id}" style="font-size:12px; min-width:48px;">
+                  ${escapeHtml(item.qty || '1 ud')}
+                </button>
+                <button type="button" class="stepper__btn" data-action="inc-manual-qty" data-id="${item.id}" aria-label="Sumar cantidad">+</button>
+              </div>
+              <button
+                type="button"
+                class="icon-btn icon-btn--sm"
+                data-action="delete-manual"
+                data-id="${item.id}"
+                aria-label="Eliminar"
+              >
+                ✕
+              </button>
+            </div>
+          `
+            )
+            .join('')}
+        </div>
+      </section>
     `
         : ''
     }
@@ -339,79 +362,15 @@ export function renderShoppingView(container, { store, uiState }) {
       }
     </section>
 
-    <!-- Productos extra / manuales -->
-    <section>
-      <div class="section-head">
-        <h2 class="section-title">✍️ Extras manuales (${manualItems.length})</h2>
-      </div>
-
-      <form id="manual-shop-form" style="display:flex; gap:6px; margin-bottom:10px;">
-        <input type="text" id="manual-shop-name" class="input" placeholder="Añadir producto (ej. Leche, Pan...)" style="flex:1.5 1 0; min-height:42px;" required />
-        <input type="text" id="manual-shop-qty" class="input" placeholder="Cant." style="flex:0.7 1 0; min-height:42px;" />
-        <button type="submit" class="btn btn--primary btn--sm" style="min-height:42px;">+</button>
-      </form>
-
-      <div class="stock-list">
-        ${
-          manualItems.length
-            ? manualItems
-                .map(
-                  (item) => `
-              <div class="shop-item ${item.checked ? 'is-checked' : ''}" style="align-items:center;">
-                <button
-                  type="button"
-                  class="check-circle ${item.checked ? 'is-checked' : ''}"
-                  data-action="toggle-manual"
-                  data-id="${item.id}"
-                  aria-label="Marcar ${escapeHtml(item.name)}"
-                >
-                  ${item.checked ? '✓' : ''}
-                </button>
-                <div class="shop-item__body">
-                  <button
-                    type="button"
-                    class="shop-item__name"
-                    data-action="edit-manual"
-                    data-id="${item.id}"
-                    style="text-align:left;"
-                    title="Toca para editar nombre, cantidad o ubicación"
-                  >
-                    ${escapeHtml(item.name)}
-                  </button>
-                  <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">
-                    ${LOC_ICON[item.location || 'nevera']} ${LOC_LABEL[item.location || 'nevera']} · toca para editar
-                  </div>
-                </div>
-                <div class="stepper" aria-label="Cantidad de ${escapeHtml(item.name)}">
-                  <button type="button" class="stepper__btn" data-action="dec-manual-qty" data-id="${item.id}" aria-label="Restar cantidad">−</button>
-                  <button type="button" class="stepper__val" data-action="edit-manual" data-id="${item.id}" style="font-size:12px; min-width:48px;">
-                    ${escapeHtml(item.qty || '1 ud')}
-                  </button>
-                  <button type="button" class="stepper__btn" data-action="inc-manual-qty" data-id="${item.id}" aria-label="Sumar cantidad">+</button>
-                </div>
-                <button
-                  type="button"
-                  class="icon-btn icon-btn--sm"
-                  data-action="delete-manual"
-                  data-id="${item.id}"
-                  aria-label="Eliminar"
-                >
-                  ✕
-                </button>
-              </div>
-            `
-                )
-                .join('')
-            : '<p style="margin:0; font-size:12.5px; color:var(--text-muted); text-align:center;">No has añadido productos manuales extra.</p>'
-        }
-      </div>
-    </section>
-
     <!-- Historial de compras semanales -->
     <section class="card">
       <div class="section-head">
         <h2 class="section-title">🧾 Historial de compras (${history.length})</h2>
-        <button type="button" class="btn btn--xs btn--soft-brand" data-action="open-import-listonic">+ Importar Listonic</button>
+        ${
+          showListonicTools
+            ? '<button type="button" class="btn btn--xs btn--soft-brand" data-action="open-import-listonic">+ Importar Listonic</button>'
+            : ''
+        }
       </div>
 
       ${
@@ -619,6 +578,11 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
       return;
     }
 
+    if (action === 'open-listonic-hub') {
+      openListonicHubSheet(store, uiState);
+      return;
+    }
+
     if (action === 'open-import-listonic') {
       openListonicImportSheet(store, '');
       return;
@@ -636,6 +600,118 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
       store.deletePurchaseHistoryEntry(btn.dataset.id);
       showToast('Registro eliminado del historial');
     }
+  });
+}
+
+/**
+ * Hoja independiente para todas las herramientas opcionales de Listonic
+ * (deja la pantalla principal de Compra 100% limpia y se puede desactivar en Ajustes).
+ */
+export function openListonicHubSheet(store, uiState = {}) {
+  const renderHubBody = (body, close) => {
+    const state = store.getState();
+    const includeQty = state.settings.listonicIncludeQuantities !== false;
+    const pred = computePredictiveShoppingList(state, uiState.selectedShopCycleDayId);
+    const manualItems = state.shoppingManualItems || [];
+    const totalPending =
+      pred.autoItems.filter((i) => !i.checked).length +
+      manualItems.filter((i) => !i.checked).length;
+
+    const listonicText = buildListonicText(pred.autoItems, manualItems, includeQty);
+    const listonicAssistantText = buildListonicAssistantText(pred.autoItems, manualItems, includeQty);
+
+    body.innerHTML = `
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+        <span style="font-size:13px; color:var(--text-secondary);">
+          <strong>${totalPending}</strong> producto${totalPending === 1 ? '' : 's'} pendiente${totalPending === 1 ? '' : 's'} en tu lista actual.
+        </span>
+        <label style="display:flex; align-items:center; gap:5px; font-size:12.5px; font-weight:650; cursor:pointer;">
+          <input type="checkbox" id="hub-chk-qty" ${includeQty ? 'checked' : ''} style="accent-color:var(--ok);" />
+          Incluir cantidades
+        </label>
+      </div>
+
+      <section class="listonic-card">
+        <strong style="font-size:14px; color:var(--ok);">📤 Enviar de MesaViva a Listonic</strong>
+        <button type="button" id="hub-copy-asst" class="btn btn--ok btn--sm btn--block" ${totalPending === 0 ? 'disabled' : ''}>
+          🤖 Copiar para Asistente de Listonic (1 a 1)
+        </button>
+        <div class="btn-row">
+          <button type="button" id="hub-copy-lines" class="btn btn--soft-ok btn--sm" ${totalPending === 0 ? 'disabled' : ''}>
+            📋 Copiar 1 por línea
+          </button>
+          <button type="button" id="hub-share" class="btn btn--soft-ok btn--sm" ${totalPending === 0 ? 'disabled' : ''}>
+            📤 Compartir
+          </button>
+        </div>
+        <div class="helper-note" style="background:rgba(255,255,255,0.82); font-size:11.5px; color:#224c3a; padding:8px 10px;">
+          • <strong>App móvil Listonic:</strong> pulsa <em>Copiar para Asistente</em> → en Listonic toca <strong>Asistente</strong> → <strong>Pegar y enviar</strong>.<br/>
+          • <strong>Web Listonic:</strong> copia <em>1 por línea</em> y pega en <a href="https://app.listonic.com" target="_blank" rel="noopener noreferrer" style="color:var(--ok); font-weight:700;">app.listonic.com ↗</a>.
+        </div>
+        ${
+          totalPending > 0
+            ? `
+          <details style="font-size:12px; color:#2b5c47;">
+            <summary style="cursor:pointer; font-weight:650;">Ver texto generado</summary>
+            <pre style="margin:6px 0 0; padding:8px; background:rgba(255,255,255,0.9); border-radius:8px; border:1px solid var(--ok-border); font-family:ui-monospace,monospace; font-size:12px; white-space:pre-wrap; user-select:all;">${escapeHtml(listonicText)}</pre>
+          </details>
+        `
+            : ''
+        }
+      </section>
+
+      <section class="card card--soft" style="display:flex; flex-direction:column; gap:8px;">
+        <strong style="font-size:14px;">📥 Traer de Listonic a MesaViva</strong>
+        <p style="margin:0; font-size:12.5px; color:var(--text-secondary);">
+          Importa pendientes a <em>Compra</em> o guarda lo ya comprado directamente en <em>Nevera / Congelador / Despensa</em>.
+        </p>
+        <button type="button" id="hub-open-import" class="btn btn--primary btn--sm btn--block">
+          📥 Importar lista desde Listonic
+        </button>
+      </section>
+
+      <div class="helper-note">
+        Cuando ya no necesites Listonic, puedes ocultar este botón desde <strong>⚙️ Ajustes → Integración con Listonic</strong>.
+      </div>
+    `;
+
+    body.querySelector('#hub-chk-qty').addEventListener('change', (e) => {
+      store.updateSettings({ listonicIncludeQuantities: e.target.checked });
+      renderHubBody(body, close);
+    });
+
+    body.querySelector('#hub-copy-asst').addEventListener('click', async () => {
+      try {
+        await copyToClipboard(listonicAssistantText);
+        showToast('Copiado: abre Listonic → Asistente → Pegar y enviar', 'ok', 3800);
+      } catch {
+        showToast('No se pudo acceder al portapapeles', 'warn');
+      }
+    });
+
+    body.querySelector('#hub-copy-lines').addEventListener('click', async () => {
+      try {
+        await copyToClipboard(listonicText);
+        showToast('Copiado (1 producto por línea)', 'ok', 3000);
+      } catch {
+        showToast('No se pudo acceder al portapapeles', 'warn');
+      }
+    });
+
+    body.querySelector('#hub-share').addEventListener('click', async () => {
+      const res = await shareToListonic(listonicText, `Compra del ${pred.activeCycle.shopDayLabel}`);
+      showToast(res.message, res.method === 'empty' ? 'warn' : 'ok', 3400);
+    });
+
+    body.querySelector('#hub-open-import').addEventListener('click', () => {
+      openListonicImportSheet(store, '');
+    });
+  };
+
+  openSheet({
+    title: '📲 Herramientas de Listonic',
+    contentHtml: '',
+    onMount: (body, close) => renderHubBody(body, close),
   });
 }
 

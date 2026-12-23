@@ -1,6 +1,7 @@
 import { getTodayDayId } from './domain/constants.js';
 import { checkScheduledDefrostAlert, getTomorrowDefrostPlan } from './domain/defrostEngine.js';
 import { computePredictiveShoppingList } from './domain/shoppingEngine.js';
+import { syncAdapter } from './services/syncAdapter.js';
 import { store } from './state/store.js';
 import { renderFreezerView } from './ui/views/freezerView.js';
 import { renderFridgeView } from './ui/views/fridgeView.js';
@@ -14,7 +15,7 @@ const TAB_META = {
   menu: { title: 'Menú semanal', subtitle: 'Comidas (1º, 2º y Postre) y cenas' },
   nevera: { title: 'Nevera y despensa', subtitle: 'Control de frescos y básicos' },
   congelador: { title: 'Congelador', subtitle: 'Stock congelado y descongelación' },
-  compra: { title: 'Compra inteligente', subtitle: 'Predictiva y lista para Listonic' },
+  compra: { title: 'Lista de la compra', subtitle: 'Inteligente y sincronizada' },
   recetas: { title: 'Recetas e ideas', subtitle: 'Varía platos o cocina con lo que hay' },
 };
 
@@ -118,6 +119,7 @@ function renderApp(resetScroll = false) {
   const openSettings = () =>
     openSettingsSheet({
       store,
+      uiState,
       deferredInstallPrompt,
       onClearInstallPrompt: () => {
         deferredInstallPrompt = null;
@@ -161,6 +163,7 @@ function setupGlobalEvents() {
     settingsBtn.addEventListener('click', () => {
       openSettingsSheet({
         store,
+        uiState,
         deferredInstallPrompt,
         onClearInstallPrompt: () => {
           deferredInstallPrompt = null;
@@ -168,6 +171,43 @@ function setupGlobalEvents() {
       });
     });
   }
+
+  const syncChip = document.getElementById('btn-sync-status');
+  if (syncChip) {
+    syncChip.addEventListener('click', () => {
+      openSettingsSheet({
+        store,
+        uiState,
+        deferredInstallPrompt,
+        onClearInstallPrompt: () => {
+          deferredInstallPrompt = null;
+        },
+      });
+    });
+  }
+
+  syncAdapter.subscribeStatus((snap) => {
+    if (!syncChip) return;
+    if (!snap.configured || snap.status === 'local' || snap.status === 'signed_out') {
+      syncChip.hidden = true;
+      return;
+    }
+    syncChip.hidden = false;
+    syncChip.textContent =
+      snap.status === 'synced'
+        ? '☁️'
+        : snap.status === 'syncing'
+        ? '🔄'
+        : snap.status === 'error'
+        ? '⚠️'
+        : '📴';
+    syncChip.title =
+      snap.status === 'synced'
+        ? `Sincronizado (${snap.userEmail || 'familia'})`
+        : snap.status === 'syncing'
+        ? 'Sincronizando...'
+        : snap.lastError || 'Sin conexión';
+  });
 
   // Guardamos el evento de instalación para mostrarlo claramente dentro de Ajustes
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -244,3 +284,7 @@ registerServiceWorker();
 renderApp(true);
 handleIncomingShareTarget();
 startDefrostScheduler();
+syncAdapter.init({
+  getLocalState: () => store.getState(),
+  onRemoteSection: (sectionName, sectionData) => store.applyRemoteSection(sectionName, sectionData),
+});
