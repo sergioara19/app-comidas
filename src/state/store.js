@@ -4,10 +4,13 @@ import {
   DESSERT_PRESETS,
   ensureLunchStructure,
   getCourseDishes,
+  getDinnerStructure,
   isMultiCourseMeal,
   normalizeCourseObj,
   normalizeDessertObj,
+  normalizeDinnerValue,
   packCourseDishes,
+  packDinnerStructure,
 } from '../domain/mealModel.js';
 import { convertToBaseUnit, findBestStockMatch, normalizeName, parseQuantityText } from '../domain/normalizer.js';
 import { syncAdapter } from '../services/syncAdapter.js';
@@ -66,7 +69,7 @@ class AppStore {
 
       normalizedMenu[day.id] = {
         comida,
-        cena: incoming.cena ? packCourseDishes(getCourseDishes(incoming.cena)) : null,
+        cena: incoming.cena ? normalizeDinnerValue(incoming.cena) : null,
       };
     });
 
@@ -212,13 +215,14 @@ class AppStore {
   }
 
   /**
-   * Actualiza, añade o elimina un plato concreto de la Cena (permite múltiples platos, ej. Adultos/Niños).
+   * Actualiza, añade o elimina un plato concreto de la Cena (permite múltiples platos, ej. Adultos/Niños)
+   * conservando el postre de la cena si existía.
    */
   setDinnerDish(dayId, dishData, { dishIndex = 0, mode = 'replace' } = {}) {
     if (!this.state.menu[dayId]) {
       this.state.menu[dayId] = { comida: null, cena: null };
     }
-    const list = getCourseDishes(this.state.menu[dayId].cena);
+    const { dishes: list, dessert } = getDinnerStructure(this.state.menu[dayId].cena);
     if (mode === 'add' && dishData) {
       const clean = normalizeCourseObj(dishData);
       if (clean) list.push(clean);
@@ -231,21 +235,42 @@ class AppStore {
         else list.push(clean);
       }
     }
-    this.state.menu[dayId].cena = packCourseDishes(list);
+    this.state.menu[dayId].cena = packDinnerStructure(list, dessert);
     this._emit(['menu']);
   }
 
   /**
-   * Cambio rápido en 1 toque del postre de una comida: Fruta <-> Yogures.
+   * Guarda o quita el postre de Comida o de Cena (admite varios productos para descontar del stock).
    */
-  quickSetLunchDessertKind(dayId, kind) {
+  setDessert(dayId, slotId, dessertData) {
+    if (slotId === 'comida') {
+      this.setLunchCourse(dayId, 'dessert', dessertData);
+      return;
+    }
+    if (!this.state.menu[dayId]) {
+      this.state.menu[dayId] = { comida: null, cena: null };
+    }
+    const { dishes } = getDinnerStructure(this.state.menu[dayId].cena);
+    const cleanDessert = dessertData ? normalizeDessertObj(dessertData) : null;
+    this.state.menu[dayId].cena = packDinnerStructure(dishes, cleanDessert);
+    this._emit(['menu']);
+  }
+
+  /**
+   * Cambio rápido en 1 toque del postre de Comida o Cena: Fruta <-> Yogures.
+   */
+  quickSetDessertKind(dayId, slotId, kind) {
     const preset = DESSERT_PRESETS[kind];
     if (!preset) return;
-    this.setLunchCourse(dayId, 'dessert', {
+    this.setDessert(dayId, slotId, {
       kind: preset.kind,
       name: preset.defaultName,
       ingredients: preset.defaultIngredient ? [{ ...preset.defaultIngredient }] : [],
     });
+  }
+
+  quickSetLunchDessertKind(dayId, kind) {
+    this.quickSetDessertKind(dayId, 'comida', kind);
   }
 
   importMeals(parsedMeals, mode = 'merge') {
@@ -411,7 +436,8 @@ class AppStore {
     this._emit();
   }
 
-  markMealCooked(dayId, slotId, deductions = [], dateKey = getLocalDateKey()) {
+  _applyStockDeductions(deductions = []) {
+    let applied = 0;
     deductions.forEach(({ stockId, deductQty, deductUnit }) => {
       const stock = this.state.inventory.find((i) => i.id === stockId);
       if (!stock || !deductQty || deductQty <= 0) return;
@@ -423,22 +449,47 @@ class AppStore {
       if (stockBase.dim === dedBase.dim && stockBase.dim !== 'count') {
         const remainingBase = Math.max(0, stockBase.value - dedBase.value);
         const unitNorm = stock.unit.toLowerCase().trim();
-        nextQty = (unitNorm === 'kg' || unitNorm === 'l')
-          ? Math.round((remainingBase / 1000) * 100) / 100
-          : Math.round(remainingBase);
+        nextQty =
+          unitNorm === 'kg' || unitNorm === 'l'
+            ? Math.round((remainingBase / 1000) * 100) / 100
+            : Math.round(remainingBase);
       } else {
         nextQty = Math.max(0, Math.round((stock.qty - deductQty) * 100) / 100);
       }
 
       stock.qty = nextQty;
       stock.status = this.computeStatusFromQty(nextQty, stock.lowThreshold ?? 1);
+      applied += 1;
     });
+    return applied;
+  }
+
+  markMealCooked(dayId, slotId, deductions = [], dateKey = getLocalDateKey(), { includedDessert = false } = {}) {
+    this._applyStockDeductions(deductions);
 
     if (!this.state.cookedLog[dateKey]) {
       this.state.cookedLog[dateKey] = {};
     }
     this.state.cookedLog[dateKey][`${dayId}|${slotId}`] = true;
+    if (includedDessert) {
+      this.state.cookedLog[dateKey][`${dayId}|${slotId}|dessert`] = true;
+    }
     this._emit();
+  }
+
+  /**
+   * Descuenta del stock los productos comidos de postre (Comida o Cena)
+   * y marca el postre como descontado hoy para evitar descuentos duplicados.
+   */
+  markDessertConsumed(dayId, slotId, deductions = [], dateKey = getLocalDateKey()) {
+    const applied = this._applyStockDeductions(deductions);
+
+    if (!this.state.cookedLog[dateKey]) {
+      this.state.cookedLog[dateKey] = {};
+    }
+    this.state.cookedLog[dateKey][`${dayId}|${slotId}|dessert`] = true;
+    this._emit();
+    return applied;
   }
 
   // -------------------- LISTA DE LA COMPRA --------------------

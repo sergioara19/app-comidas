@@ -4,13 +4,16 @@ import { IMPORT_TEMPLATES, parseImportedMenu } from '../../domain/importParser.j
 import {
   DESSERT_PRESETS,
   FOR_WHO_PRESETS,
+  buildDessertSummaryName,
   ensureLunchStructure,
   formatDishesCompact,
   getAllMealIngredients,
   getCourseDishes,
+  getDinnerStructure,
   getMealCourses,
+  inferDessertKindFromItems,
 } from '../../domain/mealModel.js';
-import { findBestStockMatch, parseQuantityText } from '../../domain/normalizer.js';
+import { findBestStockMatch, normalizeName, parseQuantityText } from '../../domain/normalizer.js';
 import { escapeHtml, normalizeExternalUrl, openAssignToMenuSheet, openSheet, showToast } from '../uiHelpers.js';
 
 export function renderMenuView(container, { store, uiState, onNavigateToRecipes, onOpenSettings }) {
@@ -194,6 +197,95 @@ function renderIngredientChips(ingredients, inventory) {
   `;
 }
 
+const DESSERT_STOCK_REGEX =
+  /manzana|pl[aá]tano|naranja|pera|mandarina|fresa|kiwi|mel[oó]n|sand[ií]a|uva|melocot[oó]n|ciruela|cereza|pi[ñn]a|mango|fruta|ar[aá]ndano|frambuesa|mora|granada|caqui|nectarina|albaricoque|chirimoya|papaya|yogur|k[eé]fir|cuajada|natilla|flan|arroz con leche|gelatina|helado|compota|queso fresco|batido|galleta|bizcocho|magdalena|chocolate|nuez|nueces|almendra|d[aá]til|pasa|petit|danonino|actimel|mousse|tarta|pudding/i;
+
+function getDessertEmoji(name = '') {
+  const n = normalizeName(name);
+  if (n.includes('manzana')) return '🍎';
+  if (n.includes('platano')) return '🍌';
+  if (n.includes('naranja') || n.includes('mandarina')) return '🍊';
+  if (n.includes('pera')) return '🍐';
+  if (n.includes('fresa') || n.includes('arandano') || n.includes('frambuesa')) return '🍓';
+  if (n.includes('kiwi')) return '🥝';
+  if (n.includes('sandia')) return '🍉';
+  if (n.includes('melon')) return '🍈';
+  if (n.includes('uva')) return '🍇';
+  if (n.includes('melocoton') || n.includes('nectarina')) return '🍑';
+  if (n.includes('yogur') || n.includes('kefir') || n.includes('cuajada') || n.includes('actimel')) return '🥛';
+  if (n.includes('helado')) return '🍨';
+  if (n.includes('galleta') || n.includes('bizcocho') || n.includes('magdalena')) return '🍪';
+  if (n.includes('chocolate')) return '🍫';
+  return '🍮';
+}
+
+function getDessertStockSuggestions(inventory = []) {
+  return (inventory || [])
+    .filter((item) => item && item.qty > 0 && item.status !== 'agotado' && DESSERT_STOCK_REGEX.test(item.name || ''))
+    .sort((a, b) => {
+      if (a.status !== b.status) return a.status === 'disponible' ? -1 : 1;
+      return a.name.localeCompare(b.name, 'es');
+    })
+    .slice(0, 12);
+}
+
+function renderDessertSection(dayId, slotId, dessert, inventory, cookedToday) {
+  const dessertKind = dessert?.kind || '';
+  const isDeducted = Boolean(cookedToday[`${dayId}|${slotId}|dessert`]);
+  const hasItems = Boolean(dessert && Array.isArray(dessert.ingredients) && dessert.ingredients.length > 0);
+
+  return `
+    <div class="dessert-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:7px; min-width:0; flex-wrap:wrap;">
+          <span class="course-badge course-badge--dessert">Postre</span>
+          <span style="font-size:13.5px; font-weight:700; color:var(--text-primary);">
+            ${dessert ? escapeHtml(dessert.name) : '<em style="color:var(--text-muted); font-weight:500;">Sin postre</em>'}
+          </span>
+          ${isDeducted ? '<span class="cooked-pill" style="padding:2px 8px; font-size:11px;">✓ Descontado</span>' : ''}
+        </div>
+
+        <div class="dessert-quick-toggle" role="group" aria-label="Elegir postre rápido">
+          <button
+            type="button"
+            class="dessert-pill ${dessertKind === 'fruta' ? 'is-active' : ''}"
+            data-action="quick-dessert"
+            data-day="${dayId}"
+            data-slot="${slotId}"
+            data-kind="fruta"
+          >
+            🍎 Fruta
+          </button>
+          <button
+            type="button"
+            class="dessert-pill ${dessertKind === 'yogures' ? 'is-active' : ''}"
+            data-action="quick-dessert"
+            data-day="${dayId}"
+            data-slot="${slotId}"
+            data-kind="yogures"
+          >
+            🥛 Yogures
+          </button>
+        </div>
+      </div>
+
+      ${hasItems ? renderIngredientChips(dessert.ingredients, inventory) : ''}
+
+      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+        <button
+          type="button"
+          class="btn btn--xs ${isDeducted ? 'btn--soft' : 'btn--soft-ok'}"
+          data-action="edit-dessert"
+          data-day="${dayId}"
+          data-slot="${slotId}"
+        >
+          ${isDeducted ? '✏️ Editar / descontar más postre' : '📝 Apuntar qué hemos comido (descontar)'}
+        </button>
+      </div>
+    </div>
+  `;
+}
+
 function renderSingleDayContent(dayId, state, cookedToday, todayId) {
   const day = getDayById(dayId);
   const dayMenu = state.menu[dayId] || {};
@@ -333,9 +425,6 @@ function renderLunchCard(dayId, rawLunch, inventory, cookedToday) {
     `;
   };
 
-  const dessert = lunch.dessert;
-  const dessertKind = dessert?.kind || '';
-
   return `
     <article class="card meal-card">
       <div class="meal-card__top" style="align-items:center;">
@@ -359,46 +448,8 @@ function renderLunchCard(dayId, rawLunch, inventory, cookedToday) {
       ${renderCourseBlock('first', '1º', 'course-badge--first', lunch.first)}
       ${renderCourseBlock('second', '2º', 'course-badge--second', lunch.second)}
 
-      <!-- Postre: Fruta o Yogures -->
-      <div class="dessert-row">
-        <div style="display:flex; align-items:center; gap:7px; min-width:0;">
-          <span class="course-badge course-badge--dessert">Postre</span>
-          <span style="font-size:13.5px; font-weight:700; color:var(--text-primary);">
-            ${dessert ? escapeHtml(dessert.name) : '<em style="color:var(--text-muted); font-weight:500;">Sin postre</em>'}
-          </span>
-        </div>
-
-        <div style="display:flex; align-items:center; gap:5px; margin-left:auto;">
-          <div class="dessert-quick-toggle" role="group" aria-label="Elegir postre rápido">
-            <button
-              type="button"
-              class="dessert-pill ${dessertKind === 'fruta' ? 'is-active' : ''}"
-              data-action="quick-dessert"
-              data-day="${dayId}"
-              data-kind="fruta"
-            >
-              🍎 Fruta
-            </button>
-            <button
-              type="button"
-              class="dessert-pill ${dessertKind === 'yogures' ? 'is-active' : ''}"
-              data-action="quick-dessert"
-              data-day="${dayId}"
-              data-kind="yogures"
-            >
-              🥛 Yogures
-            </button>
-          </div>
-          <button
-            type="button"
-            class="course-mini-btn"
-            data-action="edit-dessert"
-            data-day="${dayId}"
-            title="Personalizar postre"
-            aria-label="Personalizar postre"
-          >✏️</button>
-        </div>
-      </div>
+      <!-- Postre multiproduto con descuento rápido de stock -->
+      ${renderDessertSection(dayId, 'comida', lunch.dessert, inventory, cookedToday)}
 
       <div class="meal-actions">
         <button
@@ -416,8 +467,8 @@ function renderLunchCard(dayId, rawLunch, inventory, cookedToday) {
 }
 
 function renderDinnerCard(dayId, rawDinner, inventory, cookedToday) {
-  const dishes = getCourseDishes(rawDinner);
-  if (!dishes.length) {
+  const { dishes, dessert } = getDinnerStructure(rawDinner);
+  if (!dishes.length && !dessert) {
     return `
       <article class="card meal-empty">
         <div>
@@ -432,10 +483,7 @@ function renderDinnerCard(dayId, rawDinner, inventory, cookedToday) {
   }
 
   const isCooked = Boolean(cookedToday[`${dayId}|cena`]);
-  const frozenCount = dishes.reduce(
-    (sum, d) => sum + (d.ingredients || []).filter((i) => i.frozen).length,
-    0
-  );
+  const frozenCount = getAllMealIngredients(rawDinner).filter((i) => i.frozen).length;
 
   return `
     <article class="card meal-card">
@@ -479,6 +527,12 @@ function renderDinnerCard(dayId, rawDinner, inventory, cookedToday) {
         )
         .join('')}
 
+      ${
+        dessert
+          ? renderDessertSection(dayId, 'cena', dessert, inventory, cookedToday)
+          : `<button type="button" class="add-alt-btn" data-action="edit-dessert" data-day="${dayId}" data-slot="cena">🍎 + Apuntar postre de la cena</button>`
+      }
+
       <div class="meal-actions">
         <button
           type="button"
@@ -500,10 +554,17 @@ function renderFullWeekContent(state, todayId) {
       ${DAYS.map((day) => {
         const dayMenu = state.menu[day.id] || {};
         const lunch = dayMenu.comida ? ensureLunchStructure(dayMenu.comida) : null;
-        const dinnerDishes = getCourseDishes(dayMenu.cena);
+        const dinnerStruct = getDinnerStructure(dayMenu.cena);
+        const dinnerDishes = dinnerStruct.dishes;
         const lunchFrozen = lunch && getAllMealIngredients(lunch).some((i) => i.frozen);
-        const dinnerFrozen = dinnerDishes.some((d) => (d.ingredients || []).some((i) => i.frozen));
+        const dinnerFrozen = Boolean(dayMenu.cena && getAllMealIngredients(dayMenu.cena).some((i) => i.frozen));
         const dIcon = lunch?.dessert?.kind === 'yogures' ? '🥛' : lunch?.dessert?.kind === 'fruta' ? '🍎' : '🍮';
+        const cIcon =
+          dinnerStruct.dessert?.kind === 'yogures'
+            ? '🥛'
+            : dinnerStruct.dessert?.kind === 'fruta'
+            ? '🍎'
+            : '🍮';
 
         return `
           <section class="week-day-group">
@@ -539,7 +600,9 @@ function renderFullWeekContent(state, todayId) {
                     : '<em style="color:var(--text-muted); font-weight:500;">+ Añadir</em>'
                 }</span>
                 <span class="week-mini-meta">${
-                  dinnerDishes.length
+                  dinnerStruct.dessert
+                    ? `${cIcon} ${escapeHtml(dinnerStruct.dessert.name)}`
+                    : dinnerDishes.length
                     ? `${dinnerDishes.reduce((s, d) => s + (d.ingredients || []).length, 0)} ingr.`
                     : 'Toca para planificar'
                 }</span>
@@ -605,7 +668,8 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
     }
 
     if (action === 'quick-dessert') {
-      store.quickSetLunchDessertKind(btn.dataset.day, btn.dataset.kind);
+      const slotId = btn.dataset.slot || 'comida';
+      store.quickSetDessertKind(btn.dataset.day, slotId, btn.dataset.kind);
       const label = btn.dataset.kind === 'yogures' ? 'Yogures naturales' : 'Fruta de temporada';
       showToast(`Postre cambiado a: ${label}`, 'ok');
       return;
@@ -635,7 +699,7 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
     }
 
     if (action === 'edit-dessert') {
-      openDessertEditorSheet(store, btn.dataset.day);
+      openDessertEditorSheet(store, btn.dataset.day, btn.dataset.slot || 'comida');
       return;
     }
 
@@ -999,73 +1063,251 @@ function openSingleDishEditorSheet(
   });
 }
 
-function openDessertEditorSheet(store, dayId) {
+function openDessertEditorSheet(store, dayId, slotId = 'comida') {
   const day = getDayById(dayId);
-  const lunch = ensureLunchStructure((store.getState().menu[dayId] || {}).comida);
-  const existing = lunch?.dessert || {
-    kind: 'fruta',
-    name: 'Fruta de temporada',
-    ingredients: [{ name: 'Manzanas', qty: '4 uds', frozen: false }],
+  const state = store.getState();
+  const isLunch = slotId === 'comida';
+  const existing = isLunch
+    ? ensureLunchStructure((state.menu[dayId] || {}).comida)?.dessert || null
+    : getDinnerStructure((state.menu[dayId] || {}).cena).dessert || null;
+
+  const suggestions = getDessertStockSuggestions(state.inventory);
+  const allStockNames = Array.from(new Set((state.inventory || []).map((i) => i.name).filter(Boolean))).sort((a, b) =>
+    a.localeCompare(b, 'es')
+  );
+
+  const draftItems =
+    existing && Array.isArray(existing.ingredients) && existing.ingredients.length
+      ? existing.ingredients.map((i) => {
+          const parsed = parseQuantityText(i.qty || '1 ud');
+          return {
+            name: i.name || '',
+            num: parsed.num > 0 ? parsed.num : 1,
+            unit: parsed.unit || 'uds',
+          };
+        })
+      : [];
+
+  let customTitleTouched = false;
+  const isGenericPresetName = (val = '') =>
+    !val ||
+    val === buildDessertSummaryName(existing?.ingredients || []) ||
+    /^fruta\b/i.test(val) ||
+    /^yogures?\b/i.test(val) ||
+    /^postre\b/i.test(val);
+  const initialCustomTitle =
+    existing?.name && !isGenericPresetName(existing.name) ? existing.name : '';
+
+  const formatNumUnit = (num, unit) => {
+    const cleanNum = Math.round((Number(num) || 1) * 100) / 100;
+    const cleanUnit = String(unit || 'uds').trim() || 'uds';
+    return `${String(cleanNum).replace('.', ',')} ${cleanUnit}`;
   };
-  const firstIng = (existing.ingredients && existing.ingredients[0]) || { name: '', qty: '4 uds' };
+
+  const getStepForUnit = (unit = '') => {
+    const u = String(unit).toLowerCase().trim();
+    if (u === 'g' || u === 'gr' || u === 'ml') return 50;
+    if (u === 'kg' || u === 'l') return 0.5;
+    return 1;
+  };
+
+  const renderSuggestionsHtml = () => {
+    if (!suggestions.length) {
+      return '<p style="margin:0; font-size:12px; color:var(--text-muted);">Añade frutas o yogures a tu Nevera para elegirlos aquí con 1 toque.</p>';
+    }
+    return suggestions
+      .map((item) => {
+        const match = draftItems.find((d) => normalizeName(d.name) === normalizeName(item.name));
+        const emoji = getDessertEmoji(item.name);
+        return `
+          <button
+            type="button"
+            class="chip ${match ? 'chip--ok' : ''}"
+            data-pick-stock="${escapeHtml(item.name)}"
+            data-pick-unit="${escapeHtml(item.unit || 'uds')}"
+            style="cursor:pointer;"
+          >
+            ${emoji} ${escapeHtml(item.name)}
+            <span style="opacity:0.7;">(${item.qty} ${escapeHtml(item.unit)})</span>
+            ${match ? `<strong>×${String(match.num).replace('.', ',')}</strong>` : '<strong>+</strong>'}
+          </button>
+        `;
+      })
+      .join('');
+  };
+
+  const renderRowsHtml = () => {
+    if (!draftItems.length) {
+      return `
+        <div class="helper-note" style="text-align:center;">
+          Toca cualquier fruta o yogur de tu stock arriba o pulsa <strong>+ Añadir producto</strong>.
+        </div>
+      `;
+    }
+    return draftItems
+      .map((item, idx) => {
+        const stock = item.name.trim() ? findBestStockMatch(item.name, state.inventory) : null;
+        const stockMeta = stock
+          ? `Stock actual: ${stock.qty} ${stock.unit} (${stock.location})`
+          : item.name.trim()
+          ? 'No está en tu inventario (se guarda en menú sin descontar)'
+          : 'Escribe o elige un producto del inventario';
+        return `
+          <div class="card card--soft" data-drow-idx="${idx}" style="padding:9px 10px; display:flex; flex-direction:column; gap:7px;">
+            <div style="display:flex; align-items:center; gap:6px;">
+              <input
+                type="text"
+                class="input"
+                list="dessert-stock-datalist"
+                data-dfield="name"
+                placeholder="Ej. Manzanas, Plátanos, Yogures..."
+                value="${escapeHtml(item.name)}"
+                style="min-height:38px; padding:6px 9px; font-size:13.5px; flex:1 1 auto;"
+              />
+              <button type="button" class="icon-btn icon-btn--sm" data-daction="remove" aria-label="Quitar producto">✕</button>
+            </div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <span style="font-size:11.5px; color:${stock ? 'var(--ok)' : 'var(--text-muted)'};">
+                ${stock ? '✓ ' : ''}${escapeHtml(stockMeta)}
+              </span>
+              <div class="stepper">
+                <button type="button" class="stepper__btn" data-daction="dec" aria-label="Restar cantidad">−</button>
+                <input
+                  type="number"
+                  step="any"
+                  min="0.1"
+                  data-dfield="num"
+                  value="${item.num}"
+                  aria-label="Cantidad"
+                  style="width:48px; text-align:center; border:none; background:transparent; font-size:13.5px; font-weight:750;"
+                />
+                <span style="font-size:11.5px; color:var(--text-secondary); padding-right:2px;">${escapeHtml(item.unit)}</span>
+                <button type="button" class="stepper__btn" data-daction="inc" aria-label="Sumar cantidad">+</button>
+              </div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  };
 
   openSheet({
-    title: `${day.label} · ☀️ Comida · Postre`,
+    title: `${day.label} · ${isLunch ? '☀️ Comida' : '🌙 Cena'} · Postre`,
     contentHtml: `
-      <div class="segmented">
-        <button type="button" class="segmented__btn" data-switch-course="first">1º plato</button>
-        <button type="button" class="segmented__btn" data-switch-course="second">2º plato</button>
-        <button type="button" class="segmented__btn is-active" data-switch-course="dessert">🍎 Postre</button>
-      </div>
+      ${
+        isLunch
+          ? `
+        <div class="segmented">
+          <button type="button" class="segmented__btn" data-switch-course="first">1º plato</button>
+          <button type="button" class="segmented__btn" data-switch-course="second">2º plato</button>
+          <button type="button" class="segmented__btn is-active" data-switch-course="dessert">🍎 Postre</button>
+        </div>
+      `
+          : ''
+      }
+
+      <datalist id="dessert-stock-datalist">
+        ${allStockNames.map((n) => `<option value="${escapeHtml(n)}"></option>`).join('')}
+      </datalist>
 
       <form id="dessert-editor-form" style="display:flex; flex-direction:column; gap:13px;">
         <div class="field">
-          <label>Tipo de postre</label>
-          <div class="segmented">
-            ${Object.values(DESSERT_PRESETS)
-              .map(
-                (p) => `
-              <button
-                type="button"
-                class="segmented__btn ${existing.kind === p.kind ? 'is-active' : ''}"
-                data-pick-kind="${p.kind}"
-              >
-                ${p.icon} ${p.label}
-              </button>
-            `
-              )
-              .join('')}
+          <label>🍓 Toca lo que habéis comido (de tu stock disponible)</label>
+          <div id="dessert-suggestions-wrap" class="chip-list">
+            ${renderSuggestionsHtml()}
           </div>
-          <input type="hidden" id="dessert-kind" value="${escapeHtml(existing.kind || 'fruta')}" />
         </div>
 
         <div class="field">
-          <label for="dessert-name">Descripción del postre</label>
-          <input id="dessert-name" class="input" type="text" required placeholder="Ej. Fruta (manzanas) o Yogures naturales" value="${escapeHtml(existing.name)}" />
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <label>Postres seleccionados <span style="font-weight:500; color:var(--text-muted);">(puedes combinar varios)</span></label>
+            <button type="button" class="btn btn--xs btn--soft-brand" id="btn-add-dessert-row">+ Añadir producto</button>
+          </div>
+          <div id="dessert-rows-wrap" style="display:flex; flex-direction:column; gap:8px;">
+            ${renderRowsHtml()}
+          </div>
         </div>
 
-        <div class="form-grid-2">
-          <div class="field">
-            <label for="dessert-ing-name">Producto en stock / compra</label>
-            <input id="dessert-ing-name" class="input" type="text" placeholder="Ej. Manzanas, Plátanos, Yogures naturales" value="${escapeHtml(firstIng.name)}" />
-          </div>
-          <div class="field">
-            <label for="dessert-ing-qty">Cantidad</label>
-            <input id="dessert-ing-qty" class="input" type="text" placeholder="4 uds" value="${escapeHtml(firstIng.qty || '4 uds')}" />
-          </div>
+        <div class="field">
+          <label for="dessert-name">Nombre resumen en el menú <span style="font-weight:500; color:var(--text-muted);">(opcional)</span></label>
+          <input
+            id="dessert-name"
+            class="input"
+            type="text"
+            placeholder="Automático (ej. 2 Manzanas + 2 Yogures naturales)"
+            value="${escapeHtml(initialCustomTitle)}"
+            style="min-height:40px; font-size:13.5px;"
+          />
         </div>
+
+        <button type="button" class="btn btn--ok btn--block" id="btn-consume-dessert">
+          ✓ Comido · guardar y descontar del stock
+        </button>
 
         <div class="btn-row">
-          <button type="button" class="btn btn--ghost-danger" id="btn-clear-dessert">Sin postre</button>
-          <button type="submit" class="btn btn--primary">Guardar postre</button>
+          ${existing ? '<button type="button" class="btn btn--ghost-danger" id="btn-clear-dessert">Quitar postre</button>' : ''}
+          <button type="submit" class="btn btn--soft-brand">Guardar solo en el menú</button>
         </div>
       </form>
     `,
     onMount: (body, close) => {
-      const kindInput = body.querySelector('#dessert-kind');
+      const sugWrap = body.querySelector('#dessert-suggestions-wrap');
+      const rowsWrap = body.querySelector('#dessert-rows-wrap');
       const nameInput = body.querySelector('#dessert-name');
-      const ingNameInput = body.querySelector('#dessert-ing-name');
-      const ingQtyInput = body.querySelector('#dessert-ing-qty');
+      const addRowBtn = body.querySelector('#btn-add-dessert-row');
+      const consumeBtn = body.querySelector('#btn-consume-dessert');
+      const clearBtn = body.querySelector('#btn-clear-dessert');
+      const form = body.querySelector('#dessert-editor-form');
+
+      nameInput.addEventListener('input', () => {
+        customTitleTouched = nameInput.value.trim().length > 0;
+      });
+
+      const syncDomToDraft = () => {
+        const cards = Array.from(rowsWrap.querySelectorAll('[data-drow-idx]'));
+        draftItems.length = 0;
+        cards.forEach((card) => {
+          const name = card.querySelector('[data-dfield="name"]').value;
+          const rawNum = parseFloat(card.querySelector('[data-dfield="num"]').value);
+          const idx = Number(card.dataset.drowIdx);
+          const prevUnit = card.querySelector('.stepper span')?.textContent?.trim() || 'uds';
+          const stock = name.trim() ? findBestStockMatch(name, state.inventory) : null;
+          draftItems.push({
+            name,
+            num: Number.isFinite(rawNum) && rawNum > 0 ? rawNum : 1,
+            unit: stock?.unit || prevUnit || 'uds',
+          });
+          void idx;
+        });
+      };
+
+      const refreshUI = () => {
+        sugWrap.innerHTML = renderSuggestionsHtml();
+        rowsWrap.innerHTML = renderRowsHtml();
+      };
+
+      const buildPayload = () => {
+        syncDomToDraft();
+        const cleanIngredients = draftItems
+          .filter((i) => i.name.trim())
+          .map((i) => ({
+            name: i.name.trim(),
+            qty: formatNumUnit(i.num, i.unit),
+            frozen: false,
+          }));
+        const manualName = nameInput.value.trim();
+        const kind = inferDessertKindFromItems(cleanIngredients, 'otro');
+        const summaryName =
+          (customTitleTouched && manualName) || (!cleanIngredients.length && manualName)
+            ? manualName
+            : buildDessertSummaryName(cleanIngredients, manualName || 'Postre');
+        return {
+          kind,
+          name: summaryName,
+          ingredients: cleanIngredients,
+          explicitEmpty: cleanIngredients.length === 0,
+        };
+      };
 
       body.querySelectorAll('[data-switch-course]').forEach((swBtn) => {
         swBtn.addEventListener('click', () => {
@@ -1075,40 +1317,124 @@ function openDessertEditorSheet(store, dayId) {
         });
       });
 
-      body.querySelectorAll('[data-pick-kind]').forEach((kBtn) => {
-        kBtn.addEventListener('click', () => {
-          const kind = kBtn.dataset.pickKind;
-          kindInput.value = kind;
-          body.querySelectorAll('[data-pick-kind]').forEach((b) => b.classList.toggle('is-active', b === kBtn));
-          const preset = DESSERT_PRESETS[kind];
-          if (preset) {
-            nameInput.value = preset.defaultName;
-            if (preset.defaultIngredient) {
-              ingNameInput.value = preset.defaultIngredient.name;
-              ingQtyInput.value = preset.defaultIngredient.qty;
-            }
+      sugWrap.addEventListener('click', (e) => {
+        const pill = e.target.closest('[data-pick-stock]');
+        if (!pill) return;
+        syncDomToDraft();
+        const pickName = pill.dataset.pickStock;
+        const pickUnit = pill.dataset.pickUnit || 'uds';
+        const step = getStepForUnit(pickUnit);
+        const existingIdx = draftItems.findIndex((i) => normalizeName(i.name) === normalizeName(pickName));
+        if (existingIdx >= 0) {
+          draftItems[existingIdx].num = Math.round((draftItems[existingIdx].num + step) * 100) / 100;
+        } else {
+          draftItems.push({ name: pickName, num: step, unit: pickUnit });
+        }
+        refreshUI();
+      });
+
+      addRowBtn.addEventListener('click', () => {
+        syncDomToDraft();
+        draftItems.push({ name: '', num: 1, unit: 'uds' });
+        refreshUI();
+        const inputs = rowsWrap.querySelectorAll('[data-dfield="name"]');
+        if (inputs.length) inputs[inputs.length - 1].focus();
+      });
+
+      rowsWrap.addEventListener('click', (e) => {
+        const actBtn = e.target.closest('[data-daction]');
+        if (!actBtn) return;
+        syncDomToDraft();
+        const card = actBtn.closest('[data-drow-idx]');
+        const idx = Number(card.dataset.drowIdx);
+        const item = draftItems[idx];
+        if (!item) return;
+        const action = actBtn.dataset.daction;
+        const step = getStepForUnit(item.unit);
+
+        if (action === 'remove') {
+          draftItems.splice(idx, 1);
+          refreshUI();
+        } else if (action === 'inc') {
+          item.num = Math.round((item.num + step) * 100) / 100;
+          refreshUI();
+        } else if (action === 'dec') {
+          const next = Math.round((item.num - step) * 100) / 100;
+          if (next <= 0) {
+            draftItems.splice(idx, 1);
+          } else {
+            item.num = next;
+          }
+          refreshUI();
+        }
+      });
+
+      rowsWrap.addEventListener('change', (e) => {
+        if (e.target.matches('[data-dfield="name"]')) {
+          syncDomToDraft();
+          refreshUI();
+        }
+      });
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+          store.setDessert(dayId, slotId, null);
+          close();
+          showToast('Postre quitado');
+        });
+      }
+
+      // Guardar y descontar stock inmediatamente
+      consumeBtn.addEventListener('click', () => {
+        const payload = buildPayload();
+        if (!payload.ingredients.length && !nameInput.value.trim()) {
+          showToast('Elige al menos un postre para descontar', 'warn');
+          return;
+        }
+        store.setDessert(dayId, slotId, payload);
+
+        const latestInventory = store.getState().inventory;
+        const deductions = [];
+        const skipped = [];
+        payload.ingredients.forEach((ing) => {
+          const stock = findBestStockMatch(ing.name, latestInventory);
+          const parsed = parseQuantityText(ing.qty || '1 ud');
+          if (stock && parsed.num > 0) {
+            deductions.push({
+              stockId: stock.id,
+              deductQty: parsed.num,
+              deductUnit: parsed.unit || stock.unit,
+            });
+          } else {
+            skipped.push(ing.name);
           }
         });
-      });
 
-      body.querySelector('#btn-clear-dessert').addEventListener('click', () => {
-        store.setLunchCourse(dayId, 'dessert', null);
+        const applied = store.markDessertConsumed(dayId, slotId, deductions);
         close();
-        showToast('Postre quitado');
+        if (applied > 0) {
+          showToast(
+            `Postre descontado del stock (${applied} producto${applied > 1 ? 's' : ''})${
+              skipped.length ? ` · sin stock: ${skipped.join(', ')}` : ''
+            }`,
+            'ok'
+          );
+        } else {
+          showToast('Postre guardado (ningún producto coincidió con el inventario)', 'warn');
+        }
       });
 
-      body.querySelector('#dessert-editor-form').addEventListener('submit', (e) => {
+      // Guardar solo en el menú (planificación sin descontar todavía)
+      form.addEventListener('submit', (e) => {
         e.preventDefault();
-        const name = nameInput.value.trim();
-        if (!name) return;
-        const ingName = ingNameInput.value.trim();
-        store.setLunchCourse(dayId, 'dessert', {
-          kind: kindInput.value,
-          name,
-          ingredients: ingName ? [{ name: ingName, qty: ingQtyInput.value.trim() || '4 uds', frozen: false }] : [],
-        });
+        const payload = buildPayload();
+        if (!payload.ingredients.length && !nameInput.value.trim()) {
+          showToast('Añade al menos un producto o nombre de postre', 'warn');
+          return;
+        }
+        store.setDessert(dayId, slotId, payload);
         close();
-        showToast(`Postre guardado: ${name}`, 'ok');
+        showToast(`Postre guardado: ${payload.name}`, 'ok');
       });
     },
   });
@@ -1119,11 +1445,17 @@ function openCookedDeductionSheet(store, dayId, slotId) {
   const meal = (state.menu[dayId] || {})[slotId];
   if (!meal) return;
 
+  const dateKey = getLocalDateKey();
+  const cookedToday = (state.cookedLog && state.cookedLog[dateKey]) || {};
+  const dessertAlreadyDeducted = Boolean(cookedToday[`${dayId}|${slotId}|dessert`]);
+
   const courses = getMealCourses(meal);
   let rowCounter = 0;
 
   const sectionsHtml = courses
     .map((course) => {
+      const isDessertCourse = course.courseKey === 'dessert';
+      const defaultChecked = !(isDessertCourse && dessertAlreadyDeducted);
       const rowsHtml = (course.ingredients || [])
         .map((ing) => {
           const idx = rowCounter++;
@@ -1141,8 +1473,14 @@ function openCookedDeductionSheet(store, dayId, slotId) {
           }
           const defaultDeduct = parsed.num > 0 ? parsed.num : 1;
           return `
-            <label class="stock-row" style="cursor:pointer;">
-              <input type="checkbox" data-deduct-check="${idx}" checked style="width:20px; height:20px; accent-color:var(--ok);" />
+            <label class="stock-row" style="cursor:pointer; ${!defaultChecked ? 'opacity:0.7;' : ''}">
+              <input
+                type="checkbox"
+                data-deduct-check="${idx}"
+                ${isDessertCourse ? 'data-is-dessert="1"' : ''}
+                ${defaultChecked ? 'checked' : ''}
+                style="width:20px; height:20px; accent-color:var(--ok);"
+              />
               <div class="stock-row__info">
                 <span class="stock-row__name">${escapeHtml(stock.name)}</span>
                 <span style="font-size:12px; color:var(--text-secondary);">
@@ -1174,6 +1512,11 @@ function openCookedDeductionSheet(store, dayId, slotId) {
           <div style="font-size:12.5px; font-weight:750; color:var(--text-secondary); display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
             ${course.badge ? `<span class="chip chip--brand" style="padding:1px 7px; font-size:11px;">${escapeHtml(course.badge)}</span>` : ''}
             <span>${escapeHtml(course.name)}</span>
+            ${
+              isDessertCourse && dessertAlreadyDeducted
+                ? '<span class="cooked-pill" style="font-size:10.5px; padding:1px 7px;">✓ Ya descontado hoy</span>'
+                : ''
+            }
           </div>
           ${rowsHtml || '<span style="font-size:12px; color:var(--text-muted);">Sin ingredientes</span>'}
         </div>
@@ -1199,8 +1542,10 @@ function openCookedDeductionSheet(store, dayId, slotId) {
       body.querySelector('#cooked-form').addEventListener('submit', (e) => {
         e.preventDefault();
         const deductions = [];
+        let includedDessert = false;
         body.querySelectorAll('[data-deduct-check]').forEach((chk) => {
           if (!chk.checked) return;
+          if (chk.dataset.isDessert === '1') includedDessert = true;
           const idx = chk.dataset.deductCheck;
           const input = body.querySelector(`[data-deduct-qty="${idx}"]`);
           const qty = parseFloat(input.value);
@@ -1213,7 +1558,7 @@ function openCookedDeductionSheet(store, dayId, slotId) {
           }
         });
 
-        store.markMealCooked(dayId, slotId, deductions);
+        store.markMealCooked(dayId, slotId, deductions, dateKey, { includedDessert });
         close();
         showToast(
           deductions.length
