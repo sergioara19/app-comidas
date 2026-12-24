@@ -1,17 +1,40 @@
-import { DAYS, MEAL_SLOTS, getDayById, getLocalDateKey, getTomorrowDayId } from './constants.js';
+import {
+  DAYS,
+  MEAL_SLOTS,
+  WEEK_SLOTS,
+  clampWeekIndex,
+  countWeekPlannedSlots,
+  getDayById,
+  getEffectiveCurrentWeekIndex,
+  getLocalDateKey,
+  getTodayDayId,
+  getTomorrowDayId,
+  getWeekMenu,
+} from './constants.js';
 import { getAllMealIngredients } from './mealModel.js';
 
 /**
- * Revisa el menú del día siguiente (1º, 2º, Postre de Comida y Cena)
- * y devuelve todos los ingredientes marcados como Congelado.
+ * Revisa el menú del día siguiente (1º, 2º, Postre de Comida y Cena) en la semana en curso
+ * (y el domingo por la noche mira el lunes de la siguiente semana del ciclo de 4 semanas si tiene platos).
  */
 export function getTomorrowDefrostPlan(state, now = new Date()) {
+  const todayId = getTodayDayId(now);
   const tomorrowId = getTomorrowDayId(now);
   const tomorrowDay = getDayById(tomorrowId);
   const dateKey = getLocalDateKey(now);
   const doneMap = (state.defrostDoneByDate && state.defrostDoneByDate[dateKey]) || {};
 
-  const dayMenu = state.menu[tomorrowId] || {};
+  const currentWeekIdx = getEffectiveCurrentWeekIndex(state.settings, now);
+  let targetWeekIdx = currentWeekIdx;
+  if (todayId === 'domingo') {
+    const nextWeekIdx = clampWeekIndex(currentWeekIdx + 1);
+    if (countWeekPlannedSlots(getWeekMenu(state, nextWeekIdx, now)) > 0) {
+      targetWeekIdx = nextWeekIdx;
+    }
+  }
+
+  const weekMenu = getWeekMenu(state, targetWeekIdx, now);
+  const dayMenu = weekMenu[tomorrowId] || {};
   const items = [];
 
   MEAL_SLOTS.forEach((slot) => {
@@ -51,6 +74,9 @@ export function getTomorrowDefrostPlan(state, now = new Date()) {
     dateKey,
     tomorrowId,
     tomorrowLabel: tomorrowDay.label,
+    tomorrowWeekIndex: targetWeekIdx,
+    tomorrowWeekLabel: WEEK_SLOTS[targetWeekIdx]?.short || `Sem ${targetWeekIdx + 1}`,
+    crossesWeek: targetWeekIdx !== currentWeekIdx,
     items,
     pendingCount,
     allDone: items.length > 0 && pendingCount === 0,

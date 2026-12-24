@@ -1,4 +1,4 @@
-import { DAYS, LOCATIONS } from '../../domain/constants.js';
+import { DAYS, LOCATIONS, WEEK_SLOTS, countWeekPlannedSlots, getWeekMenu } from '../../domain/constants.js';
 import {
   LISTONIC_SAMPLE_TEXT,
   applySelectionForTarget,
@@ -61,8 +61,15 @@ export function renderShoppingView(container, { store, uiState }) {
   const autoRestockLow = state.settings.autoRestockLowInventory !== false;
   const showListonicTools = state.settings.showListonicTools !== false;
 
-  const prediction = computePredictiveShoppingList(state, uiState.selectedShopCycleDayId);
+  const currentWeekIdx = store.getCurrentWeekIndex();
+  const activeWeekIdx =
+    uiState.selectedWeekIndex !== null && uiState.selectedWeekIndex !== undefined
+      ? uiState.selectedWeekIndex
+      : currentWeekIdx;
+
+  const prediction = computePredictiveShoppingList(state, uiState.selectedShopCycleDayId, new Date(), activeWeekIdx);
   const {
+    weekLabel,
     cycles,
     activeCycle,
     upcomingCycle,
@@ -117,6 +124,24 @@ export function renderShoppingView(container, { store, uiState }) {
         </div>
       </div>
 
+      <div class="filter-pills" aria-label="Semana del mes para la compra">
+        ${WEEK_SLOTS.map((w) => {
+          const isSel = w.index === activeWeekIdx;
+          const isCurr = w.index === currentWeekIdx;
+          const slots = countWeekPlannedSlots(getWeekMenu(state, w.index));
+          return `
+            <button
+              type="button"
+              class="filter-pill ${isSel ? 'is-active' : ''}"
+              data-action="select-shop-week"
+              data-week="${w.index}"
+            >
+              ${w.short}${isCurr ? ' · Actual' : ''}${slots === 0 ? ' (vacía)' : ''}
+            </button>
+          `;
+        }).join('')}
+      </div>
+
       <div class="filter-pills">
         ${cycles
           .map(
@@ -143,7 +168,7 @@ export function renderShoppingView(container, { store, uiState }) {
       </div>
 
       <div style="font-size:12px; color:var(--text-secondary);">
-        Cubre <strong>${escapeHtml(activeCycle.coveredDaysFullLabel)}</strong> · ${menuAutoItems.length} del menú · ${restockAutoItems.length} de reposición (${coveredOkCount} ya cubiertos).
+        <strong>${escapeHtml(weekLabel)}</strong> · Cubre <strong>${escapeHtml(activeCycle.coveredDaysFullLabel)}</strong> · ${menuAutoItems.length} del menú · ${restockAutoItems.length} de reposición (${coveredOkCount} ya cubiertos).
       </div>
 
       <details style="font-size:12px; color:var(--text-secondary);">
@@ -488,6 +513,12 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
     if (action === 'toggle-shop-day') {
       store.toggleShoppingDay(btn.dataset.day);
       uiState.selectedShopCycleDayId = null;
+      return;
+    }
+
+    if (action === 'select-shop-week') {
+      uiState.selectedWeekIndex = Number(btn.dataset.week);
+      uiState.rerender();
       return;
     }
 

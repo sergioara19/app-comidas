@@ -1,4 +1,14 @@
-import { DAYS, MEAL_SLOTS, getDayById, getDayIndex, getWeekIndexFromDate } from './constants.js';
+import {
+  DAYS,
+  MEAL_SLOTS,
+  WEEK_SLOTS,
+  clampWeekIndex,
+  getDayById,
+  getDayIndex,
+  getEffectiveCurrentWeekIndex,
+  getWeekIndexFromDate,
+  getWeekMenu,
+} from './constants.js';
 import { getAllMealIngredients } from './mealModel.js';
 import {
   convertToBaseUnit,
@@ -65,7 +75,18 @@ export function getNextShoppingCycle(shoppingDays, now = new Date()) {
  * Además añade automáticamente los productos en estado "Agotado" o "Poco" de Despensa, Nevera
  * y Congelador que no figuren ya en los platos del menú (ej. detergente, papel, café, básicos).
  */
-export function computePredictiveShoppingList(state, selectedShopDayId = null, now = new Date()) {
+export function computePredictiveShoppingList(
+  state,
+  selectedShopDayId = null,
+  now = new Date(),
+  weekIndex = null
+) {
+  const targetWeekIdx =
+    weekIndex !== null && weekIndex !== undefined
+      ? clampWeekIndex(weekIndex)
+      : getEffectiveCurrentWeekIndex(state.settings, now);
+  const weekMenu = getWeekMenu(state, targetWeekIdx, now);
+
   const { cycles, upcoming } = getNextShoppingCycle(state.settings.shoppingDays, now);
   const fullWeekCycle = {
     shopDayId: '__full_week__',
@@ -86,7 +107,7 @@ export function computePredictiveShoppingList(state, selectedShopDayId = null, n
 
   activeCycle.coveredDayIds.forEach((dayId) => {
     const dayObj = getDayById(dayId);
-    const dayMenu = state.menu[dayId] || {};
+    const dayMenu = weekMenu[dayId] || {};
 
     MEAL_SLOTS.forEach((slot) => {
       const meal = dayMenu[slot.id];
@@ -259,6 +280,8 @@ export function computePredictiveShoppingList(state, selectedShopDayId = null, n
     autoItems.length - visibleMenuItems.length + (restockItems.length - visibleRestockItems.length);
 
   return {
+    weekIndex: targetWeekIdx,
+    weekLabel: WEEK_SLOTS[targetWeekIdx]?.label || `Semana ${targetWeekIdx + 1}`,
     cycles,
     fullWeekCycle,
     activeCycle,

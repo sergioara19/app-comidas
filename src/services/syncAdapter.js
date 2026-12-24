@@ -5,7 +5,7 @@ const CLIENT_ID = `cli_${Math.random().toString(36).slice(2, 10)}`;
 const FIREBASE_SDK_VER = '11.1.0';
 
 const SECTION_KEYS = {
-  menu: ['menu'],
+  menu: ['menu', 'monthlyMenus'],
   inventory: ['inventory'],
   shopping: ['shoppingManualItems', 'shoppingCheckedAuto', 'shoppingDismissedAuto'],
   daily: ['defrostDoneByDate', 'lastDefrostNotifiedDate', 'cookedLog'],

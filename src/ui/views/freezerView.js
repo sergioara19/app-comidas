@@ -28,6 +28,12 @@ export function renderFreezerView(container, { store, uiState }) {
   const query = uiState.freezerSearch || '';
   const tomorrowId = getTomorrowDayId();
   const defrostPlan = getTomorrowDefrostPlan(state);
+  const activeWeekIdx =
+    uiState.selectedWeekIndex !== null && uiState.selectedWeekIndex !== undefined
+      ? uiState.selectedWeekIndex
+      : store.getCurrentWeekIndex();
+  const activeWeekMenu = store.getWeekMenu(activeWeekIdx);
+  const tomorrowNames = new Set(defrostPlan.items.map((i) => i.name.toLowerCase().trim()));
 
   const allFrozen = state.inventory.filter((i) => i.location === 'congelador');
   const availableCount = allFrozen.filter((i) => i.status === 'disponible' && i.qty > 0).length;
@@ -137,8 +143,10 @@ export function renderFreezerView(container, { store, uiState }) {
         filtered.length
           ? filtered
               .map((item) => {
-                const plannedDays = getPlannedDaysForFrozenItem(item.name, state.menu);
-                const isTomorrow = plannedDays.some((d) => d.id === tomorrowId);
+                const plannedDays = getPlannedDaysForFrozenItem(item.name, activeWeekMenu);
+                const isTomorrow =
+                  plannedDays.some((d) => d.id === tomorrowId) ||
+                  tomorrowNames.has(item.name.toLowerCase().trim());
                 const metaHtml = plannedDays.length
                   ? `<span class="chip ${isTomorrow ? 'chip--ice' : ''}" style="font-size:11px; padding:2px 7px;">
                       ${isTomorrow ? '❄️ Mañana · ' : '📅 '}${plannedDays.map((d) => d.label.slice(0, 3)).join(', ')}

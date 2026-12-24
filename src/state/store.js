@@ -1,5 +1,14 @@
 import { createSeedState } from '../data/seedData.js';
-import { DAYS, createId, getLocalDateKey } from '../domain/constants.js';
+import {
+  DAYS,
+  WEEK_COUNT,
+  clampWeekIndex,
+  computeAnchorForCurrentWeek,
+  createEmptyWeekMenu,
+  createId,
+  getEffectiveCurrentWeekIndex,
+  getLocalDateKey,
+} from '../domain/constants.js';
 import {
   DESSERT_PRESETS,
   ensureLunchStructure,
@@ -33,7 +42,7 @@ class AppStore {
       }
       const parsed = JSON.parse(raw);
       const migrated = this._mergeWithDefaults(parsed);
-      if ((parsed.version || 1) < 2) {
+      if ((parsed.version || 1) < 3) {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated));
       }
       return migrated;
@@ -45,19 +54,14 @@ class AppStore {
     }
   }
 
-  _mergeWithDefaults(parsed) {
-    const base = createSeedState();
-    const rawMenu = parsed.menu ? { ...base.menu, ...parsed.menu } : base.menu;
-    const isV1 = !parsed.version || parsed.version < 2;
-
-    const normalizedMenu = {};
+  _normalizeSingleWeekMenu(rawWeek, { isV1 = false, seedWeek = null } = {}) {
+    const normalized = {};
     DAYS.forEach((day) => {
-      const incoming = rawMenu[day.id] || {};
-      const seedDay = base.menu[day.id];
+      const incoming = (rawWeek && rawWeek[day.id]) || {};
+      const seedDay = seedWeek && seedWeek[day.id];
       let comida = incoming.comida ?? null;
 
       if (comida && !isMultiCourseMeal(comida)) {
-        // Si es v1 y coincide con los IDs demo antiguos, actualizamos al demo v2 completo (1º + 2º + Postre)
         if (isV1 && seedDay && comida.id && comida.id === seedDay.comida?.id) {
           comida = seedDay.comida;
         } else {
@@ -67,11 +71,44 @@ class AppStore {
         comida = ensureLunchStructure(comida);
       }
 
-      normalizedMenu[day.id] = {
+      normalized[day.id] = {
         comida,
         cena: incoming.cena ? normalizeDinnerValue(incoming.cena) : null,
       };
     });
+    return normalized;
+  }
+
+  _mergeWithDefaults(parsed) {
+    const base = createSeedState();
+    const isV1 = !parsed.version || parsed.version < 2;
+    const mergedSettings = { ...base.settings, ...(parsed.settings || {}) };
+
+    if (!mergedSettings.cycleAnchorMonday) {
+      mergedSettings.cycleAnchorMonday = computeAnchorForCurrentWeek(mergedSettings.currentWeekIndex || 0);
+    }
+    const activeWeekIdx = getEffectiveCurrentWeekIndex(mergedSettings);
+
+    let monthlyMenus;
+    if (Array.isArray(parsed.monthlyMenus) && parsed.monthlyMenus.length > 0) {
+      monthlyMenus = Array.from({ length: WEEK_COUNT }, (_, idx) =>
+        this._normalizeSingleWeekMenu(parsed.monthlyMenus[idx] || createEmptyWeekMenu(), {
+          isV1: false,
+          seedWeek: idx === 0 ? base.menu : null,
+        })
+      );
+    } else {
+      const migratedWeek0 = this._normalizeSingleWeekMenu(
+        parsed.menu ? { ...base.menu, ...parsed.menu } : base.menu,
+        { isV1, seedWeek: base.menu }
+      );
+      monthlyMenus = [
+        migratedWeek0,
+        createEmptyWeekMenu(),
+        createEmptyWeekMenu(),
+        createEmptyWeekMenu(),
+      ];
+    }
 
     // Asegurar frutas en el inventario si migramos desde v1
     let inventory = Array.isArray(parsed.inventory) ? [...parsed.inventory] : base.inventory;
@@ -87,9 +124,10 @@ class AppStore {
     return {
       ...base,
       ...parsed,
-      version: 2,
-      settings: { ...base.settings, ...(parsed.settings || {}) },
-      menu: normalizedMenu,
+      version: 3,
+      settings: mergedSettings,
+      monthlyMenus,
+      menu: monthlyMenus[activeWeekIdx],
       inventory,
       defrostDoneByDate: parsed.defrostDoneByDate || {},
       cookedLog: parsed.cookedLog || {},
@@ -99,6 +137,100 @@ class AppStore {
       purchaseHistory: Array.isArray(parsed.purchaseHistory) ? parsed.purchaseHistory : [],
       customRecipes: Array.isArray(parsed.customRecipes) ? parsed.customRecipes : [],
     };
+  }
+
+  _syncActiveMenuMirror() {
+    if (!Array.isArray(this.state.monthlyMenus) || this.state.monthlyMenus.length < WEEK_COUNT) {
+      this.state.monthlyMenus = Array.from(
+        { length: WEEK_COUNT },
+        (_, i) => (this.state.monthlyMenus && this.state.monthlyMenus[i]) || (i === 0 ? this.state.menu : createEmptyWeekMenu())
+      );
+    }
+    this.state.menu = this.state.monthlyMenus[this.getCurrentWeekIndex()];
+  }
+
+  _resolveTargetWeek(weekIndex = null) {
+    const idx =
+      weekIndex !== null && weekIndex !== undefined
+        ? clampWeekIndex(weekIndex)
+        : this.getCurrentWeekIndex();
+    if (!Array.isArray(this.state.monthlyMenus)) {
+      this._syncActiveMenuMirror();
+    }
+    if (!this.state.monthlyMenus[idx]) {
+      this.state.monthlyMenus[idx] = createEmptyWeekMenu();
+    }
+    return { idx, weekMenu: this.state.monthlyMenus[idx] };
+  }
+
+  getCurrentWeekIndex(now = new Date()) {
+    return getEffectiveCurrentWeekIndex(this.state.settings, now);
+  }
+
+  getWeekMenu(weekIndex = null) {
+    const { weekMenu } = this._resolveTargetWeek(weekIndex);
+    return weekMenu;
+  }
+
+  setCurrentWeek(weekIndex) {
+    const idx = clampWeekIndex(weekIndex);
+    this.state.settings.currentWeekIndex = idx;
+    this.state.settings.cycleAnchorMonday = computeAnchorForCurrentWeek(idx);
+    this._syncActiveMenuMirror();
+    this._emit(['settings', 'menu']);
+  }
+
+  setAutoRotateWeeks(enabled) {
+    const currentIdx = this.getCurrentWeekIndex();
+    this.state.settings.autoRotateWeeks = Boolean(enabled);
+    this.state.settings.currentWeekIndex = currentIdx;
+    this.state.settings.cycleAnchorMonday = computeAnchorForCurrentWeek(currentIdx);
+    this._syncActiveMenuMirror();
+    this._emit(['settings']);
+  }
+
+  /**
+   * Copia el menú completo de una semana origen a una o varias semanas destino del ciclo mensual.
+   * mode: 'replace' (reemplaza todo) | 'fill_empty' (solo rellena huecos vacíos).
+   */
+  copyWeekMenu(fromWeekIndex, targetWeekIndices = [], { mode = 'replace' } = {}) {
+    const { idx: srcIdx, weekMenu: srcWeek } = this._resolveTargetWeek(fromWeekIndex);
+    const targets = Array.from(
+      new Set((targetWeekIndices || []).map((i) => clampWeekIndex(i)))
+    ).filter((i) => i !== srcIdx);
+    if (!targets.length) return 0;
+
+    const cloneVal = (val) => (val ? JSON.parse(JSON.stringify(val)) : null);
+
+    targets.forEach((dstIdx) => {
+      const { weekMenu: dstWeek } = this._resolveTargetWeek(dstIdx);
+      DAYS.forEach((day) => {
+        const srcDay = srcWeek[day.id] || { comida: null, cena: null };
+        const dstDay = dstWeek[day.id] || { comida: null, cena: null };
+        if (mode === 'fill_empty') {
+          dstWeek[day.id] = {
+            comida: dstDay.comida ? dstDay.comida : cloneVal(srcDay.comida),
+            cena: dstDay.cena ? dstDay.cena : cloneVal(srcDay.cena),
+          };
+        } else {
+          dstWeek[day.id] = {
+            comida: cloneVal(srcDay.comida),
+            cena: cloneVal(srcDay.cena),
+          };
+        }
+      });
+    });
+
+    this._syncActiveMenuMirror();
+    this._emit(['menu']);
+    return targets.length;
+  }
+
+  clearWeekMenu(weekIndex) {
+    const { idx } = this._resolveTargetWeek(weekIndex);
+    this.state.monthlyMenus[idx] = createEmptyWeekMenu();
+    this._syncActiveMenuMirror();
+    this._emit(['menu']);
   }
 
   _persist(changedSections = null, { skipCloud = false } = {}) {
@@ -141,37 +273,39 @@ class AppStore {
   /**
    * Guarda una comida completa (first, second, dessert) o una cena (name, notes, ingredients).
    */
-  setMeal(dayId, slotId, mealData) {
-    if (!this.state.menu[dayId]) {
-      this.state.menu[dayId] = { comida: null, cena: null };
+  setMeal(dayId, slotId, mealData, weekIndex = null) {
+    const { weekMenu } = this._resolveTargetWeek(weekIndex);
+    if (!weekMenu[dayId]) {
+      weekMenu[dayId] = { comida: null, cena: null };
     }
 
     if (!mealData) {
-      this.state.menu[dayId][slotId] = null;
-      this._emit();
+      weekMenu[dayId][slotId] = null;
+      this._syncActiveMenuMirror();
+      this._emit(['menu']);
       return;
     }
 
     if (slotId === 'comida') {
       if (isMultiCourseMeal(mealData)) {
-        this.state.menu[dayId].comida = ensureLunchStructure({
+        weekMenu[dayId].comida = ensureLunchStructure({
           id: mealData.id || createId('meal'),
           first: mealData.first,
           second: mealData.second,
           dessert: mealData.dessert,
         });
       } else {
-        // Si se pasa un plato suelto a comida sin especificar curso, va a 1º conservando 2º y postre
-        this.setLunchCourse(dayId, 'first', mealData);
+        this.setLunchCourse(dayId, 'first', mealData, { weekIndex });
         return;
       }
     } else {
       const normalized = normalizeCourseObj(mealData);
-      this.state.menu[dayId][slotId] = normalized
+      weekMenu[dayId][slotId] = normalized
         ? { id: mealData.id || createId('meal'), ...normalized }
         : null;
     }
-    this._emit();
+    this._syncActiveMenuMirror();
+    this._emit(['menu']);
   }
 
   /**
@@ -179,11 +313,12 @@ class AppStore {
    * - mode = 'replace': reemplaza el plato en `dishIndex` (si `courseData` es null, lo elimina)
    * - mode = 'add': añade un plato adicional (ej. segundo plato para Niños / Adultos)
    */
-  setLunchCourse(dayId, courseKey, courseData, { dishIndex = 0, mode = 'replace' } = {}) {
-    if (!this.state.menu[dayId]) {
-      this.state.menu[dayId] = { comida: null, cena: null };
+  setLunchCourse(dayId, courseKey, courseData, { dishIndex = 0, mode = 'replace', weekIndex = null } = {}) {
+    const { weekMenu } = this._resolveTargetWeek(weekIndex);
+    if (!weekMenu[dayId]) {
+      weekMenu[dayId] = { comida: null, cena: null };
     }
-    const current = ensureLunchStructure(this.state.menu[dayId].comida) || {
+    const current = ensureLunchStructure(weekMenu[dayId].comida) || {
       id: createId('meal'),
       first: null,
       second: null,
@@ -209,8 +344,9 @@ class AppStore {
       current[courseKey] = packCourseDishes(list);
     }
 
-    this.state.menu[dayId].comida =
+    weekMenu[dayId].comida =
       current.first || current.second || current.dessert ? current : null;
+    this._syncActiveMenuMirror();
     this._emit(['menu']);
   }
 
@@ -218,11 +354,12 @@ class AppStore {
    * Actualiza, añade o elimina un plato concreto de la Cena (permite múltiples platos, ej. Adultos/Niños)
    * conservando el postre de la cena si existía.
    */
-  setDinnerDish(dayId, dishData, { dishIndex = 0, mode = 'replace' } = {}) {
-    if (!this.state.menu[dayId]) {
-      this.state.menu[dayId] = { comida: null, cena: null };
+  setDinnerDish(dayId, dishData, { dishIndex = 0, mode = 'replace', weekIndex = null } = {}) {
+    const { weekMenu } = this._resolveTargetWeek(weekIndex);
+    if (!weekMenu[dayId]) {
+      weekMenu[dayId] = { comida: null, cena: null };
     }
-    const { dishes: list, dessert } = getDinnerStructure(this.state.menu[dayId].cena);
+    const { dishes: list, dessert } = getDinnerStructure(weekMenu[dayId].cena);
     if (mode === 'add' && dishData) {
       const clean = normalizeCourseObj(dishData);
       if (clean) list.push(clean);
@@ -235,7 +372,8 @@ class AppStore {
         else list.push(clean);
       }
     }
-    this.state.menu[dayId].cena = packDinnerStructure(list, dessert);
+    weekMenu[dayId].cena = packDinnerStructure(list, dessert);
+    this._syncActiveMenuMirror();
     this._emit(['menu']);
   }
 
@@ -243,8 +381,13 @@ class AppStore {
    * Actualiza o elimina un ingrediente concreto dentro de un plato de Comida (1º/2º) o Cena.
    * Si `patch` es null, quita ese ingrediente del plato.
    */
-  updateDishIngredient(dayId, slotId, { courseKey = null, dishIndex = 0, ingIndex = 0, patch = null } = {}) {
-    if (!this.state.menu[dayId]) return;
+  updateDishIngredient(
+    dayId,
+    slotId,
+    { courseKey = null, dishIndex = 0, ingIndex = 0, patch = null, weekIndex = null } = {}
+  ) {
+    const { weekMenu } = this._resolveTargetWeek(weekIndex);
+    if (!weekMenu[dayId]) return;
 
     const applyOnDish = (dish) => {
       if (!dish || !Array.isArray(dish.ingredients)) return dish;
@@ -264,22 +407,24 @@ class AppStore {
     };
 
     if (slotId === 'comida' && (courseKey === 'first' || courseKey === 'second')) {
-      const current = ensureLunchStructure(this.state.menu[dayId].comida);
+      const current = ensureLunchStructure(weekMenu[dayId].comida);
       if (!current) return;
       const list = getCourseDishes(current[courseKey]);
       if (dishIndex < 0 || dishIndex >= list.length) return;
       list[dishIndex] = applyOnDish(list[dishIndex]);
       current[courseKey] = packCourseDishes(list);
-      this.state.menu[dayId].comida = current;
+      weekMenu[dayId].comida = current;
+      this._syncActiveMenuMirror();
       this._emit(['menu']);
       return;
     }
 
     if (slotId === 'cena') {
-      const { dishes, dessert } = getDinnerStructure(this.state.menu[dayId].cena);
+      const { dishes, dessert } = getDinnerStructure(weekMenu[dayId].cena);
       if (dishIndex < 0 || dishIndex >= dishes.length) return;
       dishes[dishIndex] = applyOnDish(dishes[dishIndex]);
-      this.state.menu[dayId].cena = packDinnerStructure(dishes, dessert);
+      weekMenu[dayId].cena = packDinnerStructure(dishes, dessert);
+      this._syncActiveMenuMirror();
       this._emit(['menu']);
     }
   }
@@ -287,49 +432,57 @@ class AppStore {
   /**
    * Guarda o quita el postre de Comida o de Cena (admite varios productos para descontar del stock).
    */
-  setDessert(dayId, slotId, dessertData) {
+  setDessert(dayId, slotId, dessertData, weekIndex = null) {
     if (slotId === 'comida') {
-      this.setLunchCourse(dayId, 'dessert', dessertData);
+      this.setLunchCourse(dayId, 'dessert', dessertData, { weekIndex });
       return;
     }
-    if (!this.state.menu[dayId]) {
-      this.state.menu[dayId] = { comida: null, cena: null };
+    const { weekMenu } = this._resolveTargetWeek(weekIndex);
+    if (!weekMenu[dayId]) {
+      weekMenu[dayId] = { comida: null, cena: null };
     }
-    const { dishes } = getDinnerStructure(this.state.menu[dayId].cena);
+    const { dishes } = getDinnerStructure(weekMenu[dayId].cena);
     const cleanDessert = dessertData ? normalizeDessertObj(dessertData) : null;
-    this.state.menu[dayId].cena = packDinnerStructure(dishes, cleanDessert);
+    weekMenu[dayId].cena = packDinnerStructure(dishes, cleanDessert);
+    this._syncActiveMenuMirror();
     this._emit(['menu']);
   }
 
   /**
    * Cambio rápido en 1 toque del postre de Comida o Cena: Fruta <-> Yogures.
    */
-  quickSetDessertKind(dayId, slotId, kind) {
+  quickSetDessertKind(dayId, slotId, kind, weekIndex = null) {
     const preset = DESSERT_PRESETS[kind];
     if (!preset) return;
-    this.setDessert(dayId, slotId, {
-      kind: preset.kind,
-      name: preset.defaultName,
-      ingredients: preset.defaultIngredient ? [{ ...preset.defaultIngredient }] : [],
-    });
+    this.setDessert(
+      dayId,
+      slotId,
+      {
+        kind: preset.kind,
+        name: preset.defaultName,
+        ingredients: preset.defaultIngredient ? [{ ...preset.defaultIngredient }] : [],
+      },
+      weekIndex
+    );
   }
 
-  quickSetLunchDessertKind(dayId, kind) {
-    this.quickSetDessertKind(dayId, 'comida', kind);
+  quickSetLunchDessertKind(dayId, kind, weekIndex = null) {
+    this.quickSetDessertKind(dayId, 'comida', kind, weekIndex);
   }
 
-  importMeals(parsedMeals, mode = 'merge') {
+  importMeals(parsedMeals, mode = 'merge', weekIndex = null) {
+    const { weekMenu } = this._resolveTargetWeek(weekIndex);
     if (mode === 'replace') {
-      Object.keys(this.state.menu).forEach((dayId) => {
-        this.state.menu[dayId] = { comida: null, cena: null };
+      Object.keys(weekMenu).forEach((dayId) => {
+        weekMenu[dayId] = { comida: null, cena: null };
       });
     }
 
     const seenTargets = new Set();
 
     parsedMeals.forEach(({ dayId, slotId, courseKey, meal }) => {
-      if (!this.state.menu[dayId]) {
-        this.state.menu[dayId] = { comida: null, cena: null };
+      if (!weekMenu[dayId]) {
+        weekMenu[dayId] = { comida: null, cena: null };
       }
       const targetSig = `${dayId}|${slotId}|${courseKey || 'root'}`;
       const isAdditionalInSameImport = seenTargets.has(targetSig);
@@ -337,7 +490,7 @@ class AppStore {
 
       if (slotId === 'comida') {
         if (courseKey === 'first' || courseKey === 'second') {
-          const current = ensureLunchStructure(this.state.menu[dayId].comida) || {
+          const current = ensureLunchStructure(weekMenu[dayId].comida) || {
             id: createId('meal'),
             first: null,
             second: null,
@@ -353,42 +506,44 @@ class AppStore {
               current[courseKey] = clean;
             }
           }
-          this.state.menu[dayId].comida = current;
+          weekMenu[dayId].comida = current;
         } else if (courseKey === 'dessert') {
-          const current = ensureLunchStructure(this.state.menu[dayId].comida) || {
+          const current = ensureLunchStructure(weekMenu[dayId].comida) || {
             id: createId('meal'),
             first: null,
             second: null,
             dessert: null,
           };
           current.dessert = normalizeDessertObj(meal);
-          this.state.menu[dayId].comida = current;
+          weekMenu[dayId].comida = current;
         } else if (isMultiCourseMeal(meal)) {
-          this.state.menu[dayId].comida = ensureLunchStructure(meal);
+          weekMenu[dayId].comida = ensureLunchStructure(meal);
         } else {
-          const current = ensureLunchStructure(this.state.menu[dayId].comida) || {
+          const current = ensureLunchStructure(weekMenu[dayId].comida) || {
             id: createId('meal'),
             first: null,
             second: null,
             dessert: normalizeDessertObj({ kind: 'fruta', name: 'Fruta de temporada' }),
           };
           current.first = normalizeCourseObj(meal);
-          this.state.menu[dayId].comida = current;
+          weekMenu[dayId].comida = current;
         }
       } else {
         const clean = normalizeCourseObj(meal);
         if (clean) {
           if (isAdditionalInSameImport) {
-            const list = getCourseDishes(this.state.menu[dayId][slotId]);
+            const { dishes: list, dessert } = getDinnerStructure(weekMenu[dayId][slotId]);
             list.push(clean);
-            this.state.menu[dayId][slotId] = packCourseDishes(list);
+            weekMenu[dayId][slotId] = packDinnerStructure(list, dessert);
           } else {
-            this.state.menu[dayId][slotId] = clean;
+            const { dessert } = getDinnerStructure(weekMenu[dayId][slotId]);
+            weekMenu[dayId][slotId] = packDinnerStructure([clean], dessert);
           }
         }
       }
     });
-    this._emit();
+    this._syncActiveMenuMirror();
+    this._emit(['menu']);
   }
 
   // -------------------- DESCONGELACIÓN --------------------

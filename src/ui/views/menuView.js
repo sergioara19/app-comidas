@@ -1,4 +1,14 @@
-import { DAYS, MEAL_SLOTS, getDayById, getLocalDateKey, getTodayDayId } from '../../domain/constants.js';
+import {
+  DAYS,
+  MEAL_SLOTS,
+  WEEK_SLOTS,
+  countWeekPlannedSlots,
+  getDayById,
+  getLocalDateKey,
+  getTodayDayId,
+  getWeekDateRangeLabel,
+  getWeekMenu,
+} from '../../domain/constants.js';
 import { dayHasFrozenIngredients, getTomorrowDefrostPlan, sendDefrostNotification } from '../../domain/defrostEngine.js';
 import { IMPORT_TEMPLATES, parseImportedMenu } from '../../domain/importParser.js';
 import {
@@ -30,20 +40,77 @@ export function renderMenuView(container, { store, uiState, onNavigateToRecipes,
   const state = store.getState();
   const todayId = getTodayDayId();
   const dateKey = getLocalDateKey();
+  const currentWeekIdx = store.getCurrentWeekIndex();
+  const selectedWeekIdx =
+    uiState.selectedWeekIndex !== null && uiState.selectedWeekIndex !== undefined
+      ? uiState.selectedWeekIndex
+      : currentWeekIdx;
+  const isViewingCurrentWeek = selectedWeekIdx === currentWeekIdx;
+  const weekMenu = store.getWeekMenu(selectedWeekIdx);
+  const weekSlot = WEEK_SLOTS[selectedWeekIdx] || WEEK_SLOTS[0];
+  const weekDateRange = getWeekDateRangeLabel(selectedWeekIdx, currentWeekIdx);
+  const weekPlannedCount = countWeekPlannedSlots(weekMenu);
+
   const selectedDayId = uiState.selectedDayId || todayId;
-  const viewMode = uiState.menuViewMode || 'day';
+  const viewMode = uiState.menuViewMode || 'day'; // 'day' | 'week' | 'month'
   const defrostPlan = getTomorrowDefrostPlan(state);
-  const cookedToday = (state.cookedLog && state.cookedLog[dateKey]) || {};
+  const cookedToday = isViewingCurrentWeek ? (state.cookedLog && state.cookedLog[dateKey]) || {} : {};
 
   const defrostBannerHtml = renderDefrostBanner(defrostPlan, state.settings);
+
+  const weekCycleStripHtml = `
+    <div class="week-cycle-strip" role="tablist" aria-label="Semanas del mes">
+      ${WEEK_SLOTS.map((w) => {
+        const wMenu = getWeekMenu(state, w.index);
+        const slots = countWeekPlannedSlots(wMenu);
+        const isCurrent = w.index === currentWeekIdx;
+        const isSelected = w.index === selectedWeekIdx;
+        const dates = getWeekDateRangeLabel(w.index, currentWeekIdx);
+        const metaText = isCurrent ? 'Actual' : slots > 0 ? `${slots}/14` : 'Vacía';
+        return `
+          <button
+            type="button"
+            class="week-cycle-pill ${isCurrent ? 'is-current' : ''} ${isSelected ? 'is-selected' : ''}"
+            data-action="select-week"
+            data-week="${w.index}"
+            aria-selected="${isSelected}"
+          >
+            <span class="week-cycle-pill__title">${w.short}</span>
+            <span class="week-cycle-pill__dates">${escapeHtml(dates)}</span>
+            <span class="week-cycle-pill__meta">${escapeHtml(metaText)}</span>
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `;
+
+  const weekMetaBarHtml =
+    viewMode !== 'month'
+      ? `
+    <div class="week-meta-bar">
+      <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0;">
+        <strong style="font-size:13px; color:var(--text-primary);">${escapeHtml(weekSlot.label)}</strong>
+        <span style="font-size:12px; color:var(--text-secondary);">(${escapeHtml(weekDateRange)})</span>
+        ${
+          isViewingCurrentWeek
+            ? '<span class="chip chip--ok" style="padding:1px 7px; font-size:10.5px;">● En curso</span>'
+            : `<button type="button" class="btn btn--xs btn--soft-ok" data-action="set-current-week" data-week="${selectedWeekIdx}" style="min-height:26px; padding:0 8px; font-size:11px;">📌 Hacer actual</button>`
+        }
+      </div>
+      <button type="button" class="btn btn--xs btn--soft-brand" data-action="open-copy-week" data-week="${selectedWeekIdx}">
+        📋 Copiar semana
+      </button>
+    </div>
+  `
+      : '';
 
   const dayStripHtml = `
     <div class="day-strip" role="tablist" aria-label="Días de la semana">
       ${DAYS.map((d) => {
-        const dayMenu = state.menu[d.id] || {};
+        const dayMenu = weekMenu[d.id] || {};
         const hasMeals = Boolean(dayMenu.comida || dayMenu.cena);
-        const hasFrozen = dayHasFrozenIngredients(state.menu, d.id);
-        const isToday = d.id === todayId;
+        const hasFrozen = dayHasFrozenIngredients(weekMenu, d.id);
+        const isToday = isViewingCurrentWeek && d.id === todayId;
         const isSelected = d.id === selectedDayId && viewMode === 'day';
         return `
           <button
@@ -72,28 +139,74 @@ export function renderMenuView(container, { store, uiState, onNavigateToRecipes,
           Por día
         </button>
         <button type="button" class="segmented__btn ${viewMode === 'week' ? 'is-active' : ''}" data-action="set-mode" data-mode="week">
-          Toda la semana
+          Semana
+        </button>
+        <button type="button" class="segmented__btn ${viewMode === 'month' ? 'is-active' : ''}" data-action="set-mode" data-mode="month">
+          Mes (4)
         </button>
       </div>
-      <button type="button" class="btn btn--soft-brand btn--sm" data-action="open-import" style="min-height:44px;">
-        📥 Importar
+      <button type="button" class="btn btn--soft-brand btn--sm" data-action="open-import" title="Importar menú a ${escapeHtml(weekSlot.label)}" style="min-height:44px; padding:0 10px;">
+        📥
       </button>
     </div>
   `;
 
+  const donorWeek = WEEK_SLOTS.find(
+    (w) => w.index !== selectedWeekIdx && countWeekPlannedSlots(getWeekMenu(state, w.index)) > 0
+  );
+  const emptyWeekBannerHtml =
+    viewMode !== 'month' && weekPlannedCount === 0 && donorWeek
+      ? `
+      <section class="card card--soft" style="display:flex; flex-direction:column; gap:9px; border:1px dashed var(--brand-border); background:#fffaf6;">
+        <div style="font-size:13.5px; color:var(--text-primary);">
+          <strong>📅 ${escapeHtml(weekSlot.label)} aún está vacía.</strong>
+          <span style="display:block; font-size:12.5px; color:var(--text-secondary); margin-top:2px;">
+            Puedes copiar ${escapeHtml(donorWeek.label)} aquí en un toque y retocar solo los platos que quieras cambiar.
+          </span>
+        </div>
+        <div class="btn-row">
+          <button
+            type="button"
+            class="btn btn--sm btn--primary"
+            data-action="quick-clone-week"
+            data-from="${donorWeek.index}"
+            data-to="${selectedWeekIdx}"
+          >
+            📋 Copiar ${escapeHtml(donorWeek.label)} aquí
+          </button>
+          <button type="button" class="btn btn--sm btn--soft" data-action="open-copy-week" data-week="${donorWeek.index}">
+            Más opciones
+          </button>
+        </div>
+      </section>
+    `
+      : '';
+
   const bodyHtml =
-    viewMode === 'day'
-      ? renderSingleDayContent(selectedDayId, state, cookedToday, todayId)
-      : renderFullWeekContent(state, todayId);
+    viewMode === 'month'
+      ? renderMonthOverviewContent(state, selectedWeekIdx, currentWeekIdx)
+      : viewMode === 'day'
+      ? renderSingleDayContent(selectedDayId, weekMenu, state.inventory, cookedToday, isViewingCurrentWeek ? todayId : null)
+      : renderFullWeekContent(weekMenu, isViewingCurrentWeek ? todayId : null);
 
   container.innerHTML = `
     ${defrostBannerHtml}
+    ${weekCycleStripHtml}
     ${toolbarHtml}
+    ${weekMetaBarHtml}
+    ${emptyWeekBannerHtml}
     ${viewMode === 'day' ? dayStripHtml : ''}
     ${bodyHtml}
   `;
 
-  bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRecipes, onOpenSettings });
+  bindMenuEvents(container, {
+    store,
+    uiState,
+    defrostPlan,
+    selectedWeekIdx,
+    onNavigateToRecipes,
+    onOpenSettings,
+  });
 }
 
 function renderDefrostBanner(plan, settings) {
@@ -337,17 +450,17 @@ function renderDessertSection(dayId, slotId, dessert, inventory, cookedToday) {
   `;
 }
 
-function renderSingleDayContent(dayId, state, cookedToday, todayId) {
+function renderSingleDayContent(dayId, weekMenu, inventory, cookedToday, todayId) {
   const day = getDayById(dayId);
-  const dayMenu = state.menu[dayId] || {};
+  const dayMenu = weekMenu[dayId] || {};
 
   return `
     <div class="section-head" style="margin-bottom:0;">
       <h2 class="section-title">${escapeHtml(day.label)} ${dayId === todayId ? '· Hoy' : ''}</h2>
       <span style="font-size:12px; color:var(--text-muted);">Comida (1º, 2º y Postre) + Cena</span>
     </div>
-    ${renderLunchCard(dayId, dayMenu.comida, state.inventory, cookedToday)}
-    ${renderDinnerCard(dayId, dayMenu.cena, state.inventory, cookedToday)}
+    ${renderLunchCard(dayId, dayMenu.comida, inventory, cookedToday)}
+    ${renderDinnerCard(dayId, dayMenu.cena, inventory, cookedToday)}
   `;
 }
 
@@ -609,11 +722,11 @@ function renderDinnerCard(dayId, rawDinner, inventory, cookedToday) {
   `;
 }
 
-function renderFullWeekContent(state, todayId) {
+function renderFullWeekContent(weekMenu, todayId) {
   return `
     <div style="display:flex; flex-direction:column; gap:12px;">
       ${DAYS.map((day) => {
-        const dayMenu = state.menu[day.id] || {};
+        const dayMenu = weekMenu[day.id] || {};
         const lunch = dayMenu.comida ? ensureLunchStructure(dayMenu.comida) : null;
         const dinnerStruct = getDinnerStructure(dayMenu.cena);
         const dinnerDishes = dinnerStruct.dishes;
@@ -685,11 +798,165 @@ function renderFullWeekContent(state, todayId) {
   `;
 }
 
-function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRecipes, onOpenSettings }) {
+function renderMonthOverviewContent(state, selectedWeekIdx, currentWeekIdx) {
+  const autoRotate = state.settings.autoRotateWeeks !== false;
+  const firstPlannedWeek = WEEK_SLOTS.find((w) => countWeekPlannedSlots(getWeekMenu(state, w.index)) > 0);
+
+  return `
+    <div style="display:flex; flex-direction:column; gap:11px;">
+      ${WEEK_SLOTS.map((w) => {
+        const wMenu = getWeekMenu(state, w.index);
+        const slots = countWeekPlannedSlots(wMenu);
+        const isCurrent = w.index === currentWeekIdx;
+        const isSelected = w.index === selectedWeekIdx;
+        const dateRange = getWeekDateRangeLabel(w.index, currentWeekIdx);
+
+        const summaryLines = DAYS.map((d) => {
+          const dm = wMenu[d.id] || {};
+          const lunch = dm.comida ? ensureLunchStructure(dm.comida) : null;
+          const lunchTxt = lunch
+            ? [formatDishesCompact(lunch.first), formatDishesCompact(lunch.second)]
+                .filter((t) => t && t !== '—')
+                .join(' / ')
+            : '';
+          const dinnerTxt = getCourseDishes(dm.cena).length ? formatDishesCompact(dm.cena) : '';
+          if (!lunchTxt && !dinnerTxt) return '';
+          return `
+            <div class="month-day-summary">
+              <strong>${d.short}</strong>
+              <span>${lunchTxt ? `☀️ ${escapeHtml(lunchTxt)}` : ''}${lunchTxt && dinnerTxt ? ' · ' : ''}${dinnerTxt ? `🌙 ${escapeHtml(dinnerTxt)}` : ''}</span>
+            </div>
+          `;
+        })
+          .filter(Boolean)
+          .join('');
+
+        return `
+          <article class="card" style="display:flex; flex-direction:column; gap:9px; ${
+            isSelected ? 'border-color:var(--brand-border);' : ''
+          }">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <strong style="font-size:15px;">${escapeHtml(w.label)}</strong>
+                <span style="font-size:12px; color:var(--text-secondary);">${escapeHtml(dateRange)}</span>
+                ${isCurrent ? '<span class="chip chip--ok" style="padding:1px 8px; font-size:11px;">● Actual</span>' : ''}
+              </div>
+              <span class="chip ${slots > 0 ? 'chip--brand' : ''}" style="font-size:11px; padding:2px 8px;">
+                ${slots > 0 ? `${slots}/14 turnos` : 'Vacía'}
+              </span>
+            </div>
+
+            ${
+              slots > 0
+                ? `<div style="display:flex; flex-direction:column; gap:3px; background:var(--bg-app); border:1px solid var(--border-subtle); border-radius:10px; padding:8px 10px;">${summaryLines}</div>`
+                : `<p style="margin:0; font-size:12.5px; color:var(--text-muted);">Sin platos planificados todavía. Puedes copiar otra semana y solo retocar cambios.</p>`
+            }
+
+            <div class="btn-row">
+              <button
+                type="button"
+                class="btn btn--xs btn--soft-brand"
+                data-action="open-month-week"
+                data-week="${w.index}"
+              >
+                👁️ Ver / editar
+              </button>
+              ${
+                slots > 0
+                  ? `<button type="button" class="btn btn--xs btn--soft" data-action="open-copy-week" data-week="${w.index}">📋 Copiar a...</button>`
+                  : firstPlannedWeek && firstPlannedWeek.index !== w.index
+                  ? `<button type="button" class="btn btn--xs btn--primary" data-action="quick-clone-week" data-from="${firstPlannedWeek.index}" data-to="${w.index}">📋 Copiar ${escapeHtml(firstPlannedWeek.short)}</button>`
+                  : ''
+              }
+              ${
+                !isCurrent
+                  ? `<button type="button" class="btn btn--xs btn--soft-ok" data-action="set-current-week" data-week="${w.index}">📌 Actual</button>`
+                  : ''
+              }
+            </div>
+          </article>
+        `;
+      }).join('')}
+
+      <label class="card card--soft" style="display:flex; align-items:flex-start; gap:10px; cursor:pointer; font-size:12.5px; color:var(--text-secondary);">
+        <input
+          type="checkbox"
+          id="chk-auto-rotate-weeks"
+          ${autoRotate ? 'checked' : ''}
+          style="margin-top:2px; width:18px; height:18px; accent-color:var(--ok); flex-shrink:0;"
+        />
+        <span>
+          <strong style="color:var(--text-primary);">🔄 Rotación automática cada lunes</strong><br />
+          Pasa automáticamente de Semana 1 → 2 → 3 → 4 → 1 cada inicio de semana (y el domingo por la noche revisa el lunes siguiente para descongelar).
+        </span>
+      </label>
+    </div>
+  `;
+}
+
+function bindMenuEvents(
+  container,
+  { store, uiState, defrostPlan, selectedWeekIdx, onNavigateToRecipes, onOpenSettings }
+) {
+  const autoRotateChk = container.querySelector('#chk-auto-rotate-weeks');
+  if (autoRotateChk) {
+    autoRotateChk.addEventListener('change', (e) => {
+      store.setAutoRotateWeeks(e.target.checked);
+      showToast(
+        e.target.checked ? 'Rotación automática cada lunes activada' : 'Rotación manual activada',
+        'ok'
+      );
+    });
+  }
+
   container.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
     const action = btn.dataset.action;
+
+    if (action === 'select-week') {
+      uiState.selectedWeekIndex = Number(btn.dataset.week);
+      uiState.rerender();
+      return;
+    }
+
+    if (action === 'open-month-week') {
+      uiState.selectedWeekIndex = Number(btn.dataset.week);
+      uiState.menuViewMode = 'week';
+      uiState.rerender();
+      return;
+    }
+
+    if (action === 'set-current-week') {
+      const targetWeek = Number(btn.dataset.week);
+      store.setCurrentWeek(targetWeek);
+      uiState.selectedWeekIndex = targetWeek;
+      showToast(`${WEEK_SLOTS[targetWeek]?.label || 'Semana'} marcada como semana actual`, 'ok');
+      return;
+    }
+
+    if (action === 'quick-clone-week') {
+      const fromIdx = Number(btn.dataset.from);
+      const toIdx = Number(btn.dataset.to);
+      store.copyWeekMenu(fromIdx, [toIdx], { mode: 'replace' });
+      uiState.selectedWeekIndex = toIdx;
+      showToast(
+        `${WEEK_SLOTS[fromIdx]?.label} copiada a ${WEEK_SLOTS[toIdx]?.label}`,
+        'ok'
+      );
+      return;
+    }
+
+    if (action === 'open-copy-week') {
+      const fromIdx = btn.dataset.week !== undefined ? Number(btn.dataset.week) : selectedWeekIdx;
+      openCopyWeekSheet(store, fromIdx, (firstTargetIdx) => {
+        if (firstTargetIdx !== null && firstTargetIdx !== undefined) {
+          uiState.selectedWeekIndex = firstTargetIdx;
+          uiState.rerender();
+        }
+      });
+      return;
+    }
 
     if (action === 'select-day') {
       uiState.selectedDayId = btn.dataset.day;
@@ -721,6 +988,7 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
           courseKey: 'first',
           dishIndex: 0,
           mode: 'replace',
+          weekIndex: selectedWeekIdx,
         });
       } else {
         openSingleDishEditorSheet(store, {
@@ -729,6 +997,7 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
           courseKey: null,
           dishIndex: 0,
           mode: 'replace',
+          weekIndex: selectedWeekIdx,
         });
       }
       return;
@@ -762,7 +1031,7 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
 
     if (action === 'quick-dessert') {
       const slotId = btn.dataset.slot || 'comida';
-      store.quickSetDessertKind(btn.dataset.day, slotId, btn.dataset.kind);
+      store.quickSetDessertKind(btn.dataset.day, slotId, btn.dataset.kind, selectedWeekIdx);
       const label = btn.dataset.kind === 'yogures' ? 'Yogures naturales' : 'Fruta de temporada';
       showToast(`Postre cambiado a: ${label}`, 'ok');
       return;
@@ -775,6 +1044,7 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
         courseKey: btn.dataset.course,
         dishIndex: Number(btn.dataset.idx) || 0,
         mode: 'replace',
+        weekIndex: selectedWeekIdx,
       });
       return;
     }
@@ -787,12 +1057,13 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
         dishIndex: -1,
         mode: 'add',
         defaultForWho: 'Niños',
+        weekIndex: selectedWeekIdx,
       });
       return;
     }
 
     if (action === 'edit-dessert') {
-      openDessertEditorSheet(store, btn.dataset.day, btn.dataset.slot || 'comida');
+      openDessertEditorSheet(store, btn.dataset.day, btn.dataset.slot || 'comida', selectedWeekIdx);
       return;
     }
 
@@ -803,6 +1074,7 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
         courseKey: null,
         dishIndex: Number(btn.dataset.idx) || 0,
         mode: 'replace',
+        weekIndex: selectedWeekIdx,
       });
       return;
     }
@@ -815,17 +1087,19 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
         dishIndex: -1,
         mode: 'add',
         defaultForWho: 'Niños',
+        weekIndex: selectedWeekIdx,
       });
       return;
     }
 
     if (action === 'cook-meal') {
-      openCookedDeductionSheet(store, btn.dataset.day, btn.dataset.slot);
+      openCookedDeductionSheet(store, btn.dataset.day, btn.dataset.slot, selectedWeekIdx);
       return;
     }
 
     if (action === 'copy-course') {
-      const lunch = ensureLunchStructure((store.getState().menu[btn.dataset.day] || {}).comida);
+      const wMenu = store.getWeekMenu(selectedWeekIdx);
+      const lunch = ensureLunchStructure((wMenu[btn.dataset.day] || {}).comida);
       const dishes = lunch ? getCourseDishes(lunch[btn.dataset.course]) : [];
       const idx = Number(btn.dataset.idx) || 0;
       const dish = dishes[idx];
@@ -834,10 +1108,11 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
         const nextDayId = DAYS[(dayIdx + 1) % DAYS.length].id;
         const sourceLabel = getDayById(btn.dataset.day)?.label || '';
         openAssignToMenuSheet(dish, store, nextDayId, {
-          title: 'Copiar plato a otro día',
+          title: 'Copiar plato a otro día o semana',
           submitLabel: 'Copiar al menú',
           defaultTarget: btn.dataset.course === 'second' ? 'comida|second' : 'comida|first',
           defaultForWho: dish.forWho || '',
+          defaultWeekIndex: selectedWeekIdx,
           sourceLabel,
           allowLeftoverMode: true,
         });
@@ -846,7 +1121,8 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
     }
 
     if (action === 'copy-dinner') {
-      const dishes = getCourseDishes((store.getState().menu[btn.dataset.day] || {}).cena);
+      const wMenu = store.getWeekMenu(selectedWeekIdx);
+      const dishes = getCourseDishes((wMenu[btn.dataset.day] || {}).cena);
       const idx = Number(btn.dataset.idx) || 0;
       const dish = dishes[idx];
       if (dish) {
@@ -854,10 +1130,11 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
         const nextDayId = DAYS[(dayIdx + 1) % DAYS.length].id;
         const sourceLabel = getDayById(btn.dataset.day)?.label || '';
         openAssignToMenuSheet(dish, store, nextDayId, {
-          title: 'Copiar plato a otro día',
+          title: 'Copiar plato a otro día o semana',
           submitLabel: 'Copiar al menú',
           defaultTarget: 'cena|single',
           defaultForWho: dish.forWho || '',
+          defaultWeekIndex: selectedWeekIdx,
           sourceLabel,
           allowLeftoverMode: true,
         });
@@ -866,7 +1143,8 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
     }
 
     if (action === 'vary-course') {
-      const lunch = ensureLunchStructure((store.getState().menu[btn.dataset.day] || {}).comida);
+      const wMenu = store.getWeekMenu(selectedWeekIdx);
+      const lunch = ensureLunchStructure((wMenu[btn.dataset.day] || {}).comida);
       const dishes = lunch ? getCourseDishes(lunch[btn.dataset.course]) : [];
       const idx = Number(btn.dataset.idx) || 0;
       const dish = dishes[idx];
@@ -882,7 +1160,8 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
     }
 
     if (action === 'vary-dinner') {
-      const dishes = getCourseDishes((store.getState().menu[btn.dataset.day] || {}).cena);
+      const wMenu = store.getWeekMenu(selectedWeekIdx);
+      const dishes = getCourseDishes((wMenu[btn.dataset.day] || {}).cena);
       const idx = Number(btn.dataset.idx) || 0;
       const dish = dishes[idx];
       if (dish) {
@@ -903,26 +1182,158 @@ function bindMenuEvents(container, { store, uiState, defrostPlan, onNavigateToRe
         courseKey: btn.dataset.course || null,
         dishIndex: Number(btn.dataset.dishIdx) || 0,
         ingIndex: Number(btn.dataset.ingIdx) || 0,
+        weekIndex: selectedWeekIdx,
       });
       return;
     }
 
     if (action === 'open-import') {
-      openImportMenuSheet(store);
+      openImportMenuSheet(store, selectedWeekIdx);
     }
+  });
+}
+
+function openCopyWeekSheet(store, fromWeekIdx, onCopied) {
+  const state = store.getState();
+  const currentWeekIdx = store.getCurrentWeekIndex();
+  const srcSlot = WEEK_SLOTS[fromWeekIdx] || WEEK_SLOTS[0];
+  const srcCount = countWeekPlannedSlots(getWeekMenu(state, fromWeekIdx));
+  const otherWeeks = WEEK_SLOTS.filter((w) => w.index !== fromWeekIdx);
+  const defaultNextIdx = (fromWeekIdx + 1) % WEEK_SLOTS.length;
+  const autoRotate = state.settings.autoRotateWeeks !== false;
+
+  openSheet({
+    title: `📋 Copiar ${srcSlot.label}`,
+    contentHtml: `
+      <div class="card card--soft" style="display:flex; flex-direction:column; gap:3px;">
+        <strong>Origen: ${escapeHtml(srcSlot.label)} (${escapeHtml(getWeekDateRangeLabel(fromWeekIdx, currentWeekIdx))})</strong>
+        <span style="font-size:12px; color:var(--text-secondary);">
+          ${srcCount} de 14 turnos (comidas y cenas) planificados listos para duplicar.
+        </span>
+      </div>
+
+      <form id="copy-week-form" style="display:flex; flex-direction:column; gap:13px;">
+        <div class="field">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <label>¿A qué semanas quieres copiarla?</label>
+            <button type="button" class="btn btn--xs btn--soft-brand" id="btn-copy-select-all">
+              Las 3 semanas
+            </button>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:7px;">
+            ${otherWeeks
+              .map((w) => {
+                const cnt = countWeekPlannedSlots(getWeekMenu(state, w.index));
+                const range = getWeekDateRangeLabel(w.index, currentWeekIdx);
+                const checked = w.index === defaultNextIdx;
+                return `
+                  <label class="stock-row" style="cursor:pointer;">
+                    <input
+                      type="checkbox"
+                      name="target-week"
+                      value="${w.index}"
+                      ${checked ? 'checked' : ''}
+                      style="width:20px; height:20px; accent-color:var(--brand); flex-shrink:0;"
+                    />
+                    <div class="stock-row__info">
+                      <span class="stock-row__name">${escapeHtml(w.label)} · ${escapeHtml(range)}</span>
+                      <span style="font-size:12px; color:var(--text-secondary);">
+                        ${cnt > 0 ? `${cnt}/14 turnos ya planificados` : 'Vacía (lista para rellenar)'}
+                      </span>
+                    </div>
+                  </label>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="copy-week-mode">Cómo copiar</label>
+          <select id="copy-week-mode" class="select">
+            <option value="replace">Reemplazar toda la semana destino</option>
+            <option value="fill_empty">Solo rellenar días/turnos vacíos (no borrar lo que ya hay)</option>
+          </select>
+        </div>
+
+        <button type="submit" class="btn btn--primary btn--block" ${srcCount === 0 ? 'disabled' : ''}>
+          📋 Copiar menú a las semanas elegidas
+        </button>
+      </form>
+
+      <div class="divider"></div>
+
+      <label style="display:flex; align-items:center; gap:9px; font-size:12.5px; color:var(--text-secondary); cursor:pointer;">
+        <input type="checkbox" id="copy-sheet-autorotate" ${autoRotate ? 'checked' : ''} style="width:18px; height:18px; accent-color:var(--ok);" />
+        <span>🔄 Avanzar automáticamente a la siguiente semana cada lunes</span>
+      </label>
+
+      ${
+        srcCount > 0
+          ? `<button type="button" class="btn btn--xs btn--ghost-danger" id="btn-clear-this-week" style="align-self:flex-start;">🗑️ Vaciar ${escapeHtml(srcSlot.label)}</button>`
+          : ''
+      }
+    `,
+    onMount: (body, close) => {
+      const form = body.querySelector('#copy-week-form');
+      const selectAllBtn = body.querySelector('#btn-copy-select-all');
+      const autoRotChk = body.querySelector('#copy-sheet-autorotate');
+      const clearBtn = body.querySelector('#btn-clear-this-week');
+
+      selectAllBtn.addEventListener('click', () => {
+        body.querySelectorAll('input[name="target-week"]').forEach((chk) => {
+          chk.checked = true;
+        });
+      });
+
+      autoRotChk.addEventListener('change', () => {
+        store.setAutoRotateWeeks(autoRotChk.checked);
+        showToast(
+          autoRotChk.checked ? 'Rotación automática cada lunes activada' : 'Rotación manual activada',
+          'ok'
+        );
+      });
+
+      if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+          if (!window.confirm(`¿Vaciar todos los platos de ${srcSlot.label}?`)) return;
+          store.clearWeekMenu(fromWeekIdx);
+          close();
+          showToast(`${srcSlot.label} vaciada`);
+        });
+      }
+
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const targets = Array.from(body.querySelectorAll('input[name="target-week"]:checked')).map((c) =>
+          Number(c.value)
+        );
+        if (!targets.length) {
+          showToast('Marca al menos una semana destino', 'warn');
+          return;
+        }
+        const mode = body.querySelector('#copy-week-mode').value;
+        const count = store.copyWeekMenu(fromWeekIdx, targets, { mode });
+        const labels = targets.map((i) => WEEK_SLOTS[i]?.short || `Sem ${i + 1}`).join(', ');
+        close();
+        if (typeof onCopied === 'function') onCopied(targets[0]);
+        showToast(`${srcSlot.label} copiada a ${labels} (${count} sem.)`, 'ok');
+      });
+    },
   });
 }
 
 function openQuickIngredientAdjustSheet(
   store,
-  { dayId, slotId, courseKey, dishIndex = 0, ingIndex = 0 }
+  { dayId, slotId, courseKey, dishIndex = 0, ingIndex = 0, weekIndex = null }
 ) {
   const state = store.getState();
   const day = getDayById(dayId);
+  const wMenu = store.getWeekMenu(weekIndex);
   const dish =
     slotId === 'comida'
-      ? getCourseDishes(ensureLunchStructure((state.menu[dayId] || {}).comida)?.[courseKey])[dishIndex]
-      : getDinnerStructure((state.menu[dayId] || {}).cena).dishes[dishIndex];
+      ? getCourseDishes(ensureLunchStructure((wMenu[dayId] || {}).comida)?.[courseKey])[dishIndex]
+      : getDinnerStructure((wMenu[dayId] || {}).cena).dishes[dishIndex];
 
   if (!dish || !Array.isArray(dish.ingredients) || !dish.ingredients[ingIndex]) return;
   const ing = dish.ingredients[ingIndex];
@@ -1074,6 +1485,7 @@ function openQuickIngredientAdjustSheet(
           dishIndex,
           ingIndex,
           patch: null,
+          weekIndex,
         });
         close();
         showToast(`"${ing.name}" quitado del plato`);
@@ -1092,6 +1504,7 @@ function openQuickIngredientAdjustSheet(
             qty: formattedQty,
             frozen: frozenChk.checked,
           },
+          weekIndex,
         });
         close();
         showToast(`${ing.name}: ${formattedQty}`, 'ok');
@@ -1102,15 +1515,19 @@ function openQuickIngredientAdjustSheet(
 
 function openSingleDishEditorSheet(
   store,
-  { dayId, slotId, courseKey, dishIndex = 0, mode = 'replace', defaultForWho = '' }
+  { dayId, slotId, courseKey, dishIndex = 0, mode = 'replace', defaultForWho = '', weekIndex = null }
 ) {
   const day = getDayById(dayId);
   const state = store.getState();
+  const resolvedWeekIdx =
+    weekIndex !== null && weekIndex !== undefined ? weekIndex : store.getCurrentWeekIndex();
+  const wMenu = store.getWeekMenu(resolvedWeekIdx);
+  const weekTag = WEEK_SLOTS[resolvedWeekIdx]?.short || `Sem ${resolvedWeekIdx + 1}`;
   const isLunch = slotId === 'comida';
-  const lunch = isLunch ? ensureLunchStructure((state.menu[dayId] || {}).comida) : null;
+  const lunch = isLunch ? ensureLunchStructure((wMenu[dayId] || {}).comida) : null;
   const currentList = isLunch
     ? getCourseDishes(lunch?.[courseKey])
-    : getCourseDishes((state.menu[dayId] || {}).cena);
+    : getCourseDishes((wMenu[dayId] || {}).cena);
 
   const isAddingExtra = mode === 'add';
   const existing = !isAddingExtra ? currentList[dishIndex] || null : null;
@@ -1222,7 +1639,7 @@ function openSingleDishEditorSheet(
       : '';
 
   openSheet({
-    title: `${day.label} · ${titlePrefix}`,
+    title: `${day.label} (${weekTag}) · ${titlePrefix}`,
     contentHtml: `
       ${courseSwitchHtml}
       ${multiDishSwitchHtml}
@@ -1312,11 +1729,17 @@ function openSingleDishEditorSheet(
           const next = swBtn.dataset.switchCourse;
           if (next === 'dinner-dish' || next === courseKey) return;
           if (next === 'dessert') {
-            openDessertEditorSheet(store, dayId, 'comida');
+            openDessertEditorSheet(store, dayId, 'comida', resolvedWeekIdx);
           } else if (next === 'dinner-dessert') {
-            openDessertEditorSheet(store, dayId, 'cena');
+            openDessertEditorSheet(store, dayId, 'cena', resolvedWeekIdx);
           } else {
-            openSingleDishEditorSheet(store, { dayId, slotId: 'comida', courseKey: next, dishIndex: 0 });
+            openSingleDishEditorSheet(store, {
+              dayId,
+              slotId: 'comida',
+              courseKey: next,
+              dishIndex: 0,
+              weekIndex: resolvedWeekIdx,
+            });
           }
         });
       });
@@ -1331,6 +1754,7 @@ function openSingleDishEditorSheet(
             courseKey,
             dishIndex: nextIdx,
             mode: 'replace',
+            weekIndex: resolvedWeekIdx,
           });
         });
       });
@@ -1444,7 +1868,7 @@ function openSingleDishEditorSheet(
           const dayIdx = DAYS.findIndex((d) => d.id === dayId);
           const nextDayId = DAYS[(dayIdx + 1) % DAYS.length].id;
           openAssignToMenuSheet(existing, store, nextDayId, {
-            title: 'Copiar plato a otro día',
+            title: 'Copiar plato a otro día o semana',
             submitLabel: 'Copiar al menú',
             defaultTarget: isLunch
               ? courseKey === 'second'
@@ -1452,6 +1876,7 @@ function openSingleDishEditorSheet(
                 : 'comida|first'
               : 'cena|single',
             defaultForWho: existing.forWho || '',
+            defaultWeekIndex: resolvedWeekIdx,
             sourceLabel: day.label,
             allowLeftoverMode: true,
           });
@@ -1461,9 +1886,9 @@ function openSingleDishEditorSheet(
       if (delBtn) {
         delBtn.addEventListener('click', () => {
           if (isLunch) {
-            store.setLunchCourse(dayId, courseKey, null, { dishIndex, mode: 'replace' });
+            store.setLunchCourse(dayId, courseKey, null, { dishIndex, mode: 'replace', weekIndex: resolvedWeekIdx });
           } else {
-            store.setDinnerDish(dayId, null, { dishIndex, mode: 'replace' });
+            store.setDinnerDish(dayId, null, { dishIndex, mode: 'replace', weekIndex: resolvedWeekIdx });
           }
           close();
           showToast('Plato eliminado');
@@ -1500,9 +1925,9 @@ function openSingleDishEditorSheet(
         };
 
         if (isLunch) {
-          store.setLunchCourse(dayId, courseKey, payload, { dishIndex, mode });
+          store.setLunchCourse(dayId, courseKey, payload, { dishIndex, mode, weekIndex: resolvedWeekIdx });
         } else {
-          store.setDinnerDish(dayId, payload, { dishIndex, mode });
+          store.setDinnerDish(dayId, payload, { dishIndex, mode, weekIndex: resolvedWeekIdx });
         }
         close();
         showToast(isAddingExtra ? `Añadido: ${name}` : `Guardado: ${name}`, 'ok');
@@ -1511,13 +1936,17 @@ function openSingleDishEditorSheet(
   });
 }
 
-function openDessertEditorSheet(store, dayId, slotId = 'comida') {
+function openDessertEditorSheet(store, dayId, slotId = 'comida', weekIndex = null) {
   const day = getDayById(dayId);
   const state = store.getState();
+  const resolvedWeekIdx =
+    weekIndex !== null && weekIndex !== undefined ? weekIndex : store.getCurrentWeekIndex();
+  const wMenu = store.getWeekMenu(resolvedWeekIdx);
+  const weekTag = WEEK_SLOTS[resolvedWeekIdx]?.short || `Sem ${resolvedWeekIdx + 1}`;
   const isLunch = slotId === 'comida';
   const existing = isLunch
-    ? ensureLunchStructure((state.menu[dayId] || {}).comida)?.dessert || null
-    : getDinnerStructure((state.menu[dayId] || {}).cena).dessert || null;
+    ? ensureLunchStructure((wMenu[dayId] || {}).comida)?.dessert || null
+    : getDinnerStructure((wMenu[dayId] || {}).cena).dessert || null;
 
   const suggestions = getDessertStockSuggestions(state.inventory);
   const allStockNames = Array.from(new Set((state.inventory || []).map((i) => i.name).filter(Boolean))).sort((a, b) =>
@@ -1640,7 +2069,7 @@ function openDessertEditorSheet(store, dayId, slotId = 'comida') {
   };
 
   openSheet({
-    title: `${day.label} · ${isLunch ? '☀️ Comida' : '🌙 Cena'} · Postre`,
+    title: `${day.label} (${weekTag}) · ${isLunch ? '☀️ Comida' : '🌙 Cena'} · Postre`,
     contentHtml: `
       ${
         isLunch
@@ -1767,9 +2196,21 @@ function openDessertEditorSheet(store, dayId, slotId = 'comida') {
           const next = swBtn.dataset.switchCourse;
           if (next === 'dessert') return;
           if (next === 'dinner-dish') {
-            openSingleDishEditorSheet(store, { dayId, slotId: 'cena', courseKey: null, dishIndex: 0 });
+            openSingleDishEditorSheet(store, {
+              dayId,
+              slotId: 'cena',
+              courseKey: null,
+              dishIndex: 0,
+              weekIndex: resolvedWeekIdx,
+            });
           } else {
-            openSingleDishEditorSheet(store, { dayId, slotId: 'comida', courseKey: next, dishIndex: 0 });
+            openSingleDishEditorSheet(store, {
+              dayId,
+              slotId: 'comida',
+              courseKey: next,
+              dishIndex: 0,
+              weekIndex: resolvedWeekIdx,
+            });
           }
         });
       });
@@ -1835,7 +2276,7 @@ function openDessertEditorSheet(store, dayId, slotId = 'comida') {
 
       if (clearBtn) {
         clearBtn.addEventListener('click', () => {
-          store.setDessert(dayId, slotId, null);
+          store.setDessert(dayId, slotId, null, resolvedWeekIdx);
           close();
           showToast('Postre quitado');
         });
@@ -1848,7 +2289,7 @@ function openDessertEditorSheet(store, dayId, slotId = 'comida') {
           showToast('Elige al menos un postre para descontar', 'warn');
           return;
         }
-        store.setDessert(dayId, slotId, payload);
+        store.setDessert(dayId, slotId, payload, resolvedWeekIdx);
 
         const latestInventory = store.getState().inventory;
         const deductions = [];
@@ -1889,7 +2330,7 @@ function openDessertEditorSheet(store, dayId, slotId = 'comida') {
           showToast('Añade al menos un producto o nombre de postre', 'warn');
           return;
         }
-        store.setDessert(dayId, slotId, payload);
+        store.setDessert(dayId, slotId, payload, resolvedWeekIdx);
         close();
         showToast(`Postre guardado: ${payload.name}`, 'ok');
       });
@@ -1897,9 +2338,10 @@ function openDessertEditorSheet(store, dayId, slotId = 'comida') {
   });
 }
 
-function openCookedDeductionSheet(store, dayId, slotId) {
+function openCookedDeductionSheet(store, dayId, slotId, weekIndex = null) {
   const state = store.getState();
-  const meal = (state.menu[dayId] || {})[slotId];
+  const wMenu = store.getWeekMenu(weekIndex);
+  const meal = (wMenu[dayId] || {})[slotId];
   if (!meal) return;
 
   const dateKey = getLocalDateKey();
@@ -2063,13 +2505,29 @@ function openCookedDeductionSheet(store, dayId, slotId) {
   });
 }
 
-function openImportMenuSheet(store) {
+function openImportMenuSheet(store, defaultWeekIndex = null) {
+  const currentWeekIdx = store.getCurrentWeekIndex();
+  const initialWeekIdx =
+    defaultWeekIndex !== null && defaultWeekIndex !== undefined ? defaultWeekIndex : currentWeekIdx;
+
   openSheet({
     title: '📥 Importar menús semanales',
     contentHtml: `
       <p class="helper-note" style="margin:0;">
         Pega tus menús actuales o sube un archivo en <strong>Texto</strong>, <strong>CSV</strong> o <strong>JSON</strong>. Soporta <code>Comida 1º</code>, <code>Comida 2º</code> (incluso varios, p. ej. <code>Comida 2º (Adultos)</code> y <code>Comida 2º (Niños)</code>), <code>Comida Postre</code> y <code>Cena</code>.
       </p>
+
+      <div class="field">
+        <label for="import-week-select">Semana destino</label>
+        <select id="import-week-select" class="select">
+          ${WEEK_SLOTS.map(
+            (w) =>
+              `<option value="${w.index}" ${w.index === initialWeekIdx ? 'selected' : ''}>${w.label}${
+                w.index === currentWeekIdx ? ' (Actual)' : ''
+              }</option>`
+          ).join('')}
+        </select>
+      </div>
 
       <div class="btn-row">
         <button type="button" class="btn btn--xs btn--soft" data-tpl="texto">Plantilla Texto</button>
@@ -2175,9 +2633,13 @@ function openImportMenuSheet(store) {
 
       confirmBtn.addEventListener('click', () => {
         if (!latestParsed.meals.length) return;
-        store.importMeals(latestParsed.meals, modeSelect.value);
+        const targetWeekIdx = Number(body.querySelector('#import-week-select').value);
+        store.importMeals(latestParsed.meals, modeSelect.value, targetWeekIdx);
         close();
-        showToast(`${latestParsed.meals.length} entradas importadas al menú semanal`, 'ok');
+        showToast(
+          `${latestParsed.meals.length} entradas importadas a ${WEEK_SLOTS[targetWeekIdx]?.label || 'la semana'}`,
+          'ok'
+        );
       });
     },
   });

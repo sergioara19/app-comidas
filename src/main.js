@@ -12,7 +12,7 @@ import { openListonicImportSheet, renderShoppingView } from './ui/views/shopping
 import { showToast } from './ui/uiHelpers.js';
 
 const TAB_META = {
-  menu: { title: 'Menú semanal', subtitle: 'Comidas (1º, 2º y Postre) y cenas' },
+  menu: { title: 'Menú mensual', subtitle: 'Plan de 4 semanas · Comidas y cenas' },
   nevera: { title: 'Nevera y despensa', subtitle: 'Control de frescos y básicos' },
   congelador: { title: 'Congelador', subtitle: 'Stock congelado y descongelación' },
   compra: { title: 'Lista de la compra', subtitle: 'Inteligente y sincronizada' },
@@ -25,6 +25,7 @@ let deferredInstallPrompt = null;
 
 const uiState = {
   activeTab: resolveInitialTab(),
+  selectedWeekIndex: null,
   selectedDayId: getTodayDayId(),
   menuViewMode: 'day',
   fridgeLocation: 'nevera',
@@ -93,8 +94,13 @@ function updateHeaderAndBadges() {
     congeladorBadge.textContent = String(defrostPlan.pendingCount);
   }
 
-  // Badge 4: Artículos pendientes en la lista de la compra del próximo ciclo
-  const pred = computePredictiveShoppingList(state, uiState.selectedShopCycleDayId);
+  // Badge 4: Artículos pendientes en la lista de la compra del próximo ciclo (de la semana seleccionada)
+  const pred = computePredictiveShoppingList(
+    state,
+    uiState.selectedShopCycleDayId,
+    new Date(),
+    uiState.selectedWeekIndex
+  );
   const pendingShop =
     pred.autoItems.filter((i) => !i.checked).length +
     (state.shoppingManualItems || []).filter((i) => !i.checked).length;

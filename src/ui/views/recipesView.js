@@ -122,7 +122,12 @@ function getAllMenuDishes(menu) {
 }
 
 function renderVaryMode(container, { store, uiState, state, tabsHtml }) {
-  const menuDishes = getAllMenuDishes(state.menu);
+  const activeWeekIdx =
+    uiState.selectedWeekIndex !== null && uiState.selectedWeekIndex !== undefined
+      ? uiState.selectedWeekIndex
+      : store.getCurrentWeekIndex();
+  const weekDishes = getAllMenuDishes(store.getWeekMenu(activeWeekIdx));
+  const menuDishes = weekDishes.length ? weekDishes : getAllMenuDishes(state.menu);
 
   if (!uiState.varyIngredients || uiState.varyIngredients.length === 0) {
     if (menuDishes.length > 0) {
@@ -316,7 +321,11 @@ function renderVaryMode(container, { store, uiState, state, tabsHtml }) {
 
     if (action === 'assign-alt') {
       const recipe = variations.alternatives[Number(btn.dataset.idx)];
-      if (recipe) openAssignToMenuSheet(recipe, store, uiState.selectedDayId || 'lunes');
+      if (recipe) {
+        openAssignToMenuSheet(recipe, store, uiState.selectedDayId || 'lunes', {
+          defaultWeekIndex: activeWeekIdx,
+        });
+      }
     }
   });
 }
@@ -414,7 +423,11 @@ function renderStockMode(container, { store, uiState, state, tabsHtml }) {
 
     if (action === 'assign-stock-rec') {
       const rec = ranked[Number(btn.dataset.idx)];
-      if (rec) openAssignToMenuSheet(rec, store, uiState.selectedDayId || 'lunes');
+      if (rec) {
+        openAssignToMenuSheet(rec, store, uiState.selectedDayId || 'lunes', {
+          defaultWeekIndex: uiState.selectedWeekIndex ?? store.getCurrentWeekIndex(),
+        });
+      }
       return;
     }
 
@@ -658,7 +671,9 @@ function renderMyRecipesMode(container, { store, uiState, state, tabsHtml }) {
     }
 
     if (action === 'assign-custom-rec' && rec) {
-      openAssignToMenuSheet(rec, store, uiState.selectedDayId || 'lunes');
+      openAssignToMenuSheet(rec, store, uiState.selectedDayId || 'lunes', {
+        defaultWeekIndex: uiState.selectedWeekIndex ?? store.getCurrentWeekIndex(),
+      });
       return;
     }
 

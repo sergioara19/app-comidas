@@ -1,22 +1,12 @@
+import { createEmptyWeekMenu, getMondayDateKey } from '../domain/constants.js';
+
 /**
- * Datos de ejemplo realistas en español (menú semanal con Comidas de 1º, 2º y Postre
- * Fruta/Yogures + Cenas, stock inicial y catálogo de recetas familiares).
+ * Datos de ejemplo realistas en español (plan mensual de 4 semanas rotativas,
+ * Comidas de 1º, 2º y Postre + Cenas, stock inicial y catálogo de recetas familiares).
  */
 
 export function createSeedState() {
-  return {
-    version: 2,
-    settings: {
-      defrostTime: '20:00',
-      defrostNotificationsEnabled: false,
-      shoppingDays: ['lunes', 'jueves'],
-      familySize: 4,
-      listonicIncludeQuantities: true,
-      autoRestockLowInventory: true,
-      showListonicTools: true,
-    },
-    // Plan semanal Lunes..Domingo -> { comida: { first, second, dessert }, cena: { name, ingredients } }
-    menu: {
+  const week1Menu = {
       lunes: {
         comida: {
           id: 'meal_lun_c',
@@ -297,7 +287,30 @@ export function createSeedState() {
           ],
         },
       },
+  };
+
+  return {
+    version: 3,
+    settings: {
+      defrostTime: '20:00',
+      defrostNotificationsEnabled: false,
+      shoppingDays: ['lunes', 'jueves'],
+      familySize: 4,
+      listonicIncludeQuantities: true,
+      autoRestockLowInventory: true,
+      showListonicTools: true,
+      currentWeekIndex: 0,
+      autoRotateWeeks: true,
+      cycleAnchorMonday: getMondayDateKey(),
     },
+    // Plan mensual de 4 semanas rotativas (Semana 1..4). `menu` refleja la semana actual.
+    monthlyMenus: [
+      week1Menu,
+      createEmptyWeekMenu(),
+      createEmptyWeekMenu(),
+      createEmptyWeekMenu(),
+    ],
+    menu: week1Menu,
 
     // Inventario inicial (Nevera, Congelador, Despensa)
     inventory: [

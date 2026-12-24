@@ -1,4 +1,4 @@
-import { DAYS, MEAL_SLOTS } from '../domain/constants.js';
+import { DAYS, MEAL_SLOTS, WEEK_SLOTS, clampWeekIndex, getWeekDateRangeLabel } from '../domain/constants.js';
 import { FOR_WHO_PRESETS } from '../domain/mealModel.js';
 import { getRecipeExternalLinks } from '../domain/recipeEngine.js';
 
@@ -95,9 +95,16 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes', opt
     submitLabel = 'Guardar en el menú',
     defaultTarget = 'comida|first',
     defaultForWho = '',
+    defaultWeekIndex = null,
     sourceLabel = '',
     allowLeftoverMode = false,
   } = options;
+
+  const currentWeekIdx = store.getCurrentWeekIndex();
+  const initialWeekIdx =
+    defaultWeekIndex !== null && defaultWeekIndex !== undefined
+      ? clampWeekIndex(defaultWeekIndex)
+      : currentWeekIdx;
 
   const recipeUrl = allowLeftoverMode
     ? normalizeExternalUrl(recipe.recipeUrl || recipe.url || '')
@@ -113,6 +120,17 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes', opt
       ${descText ? `<p class="recipe-desc">${escapeHtml(descText)}</p>` : ''}
     </div>
     <form id="assign-recipe-form" class="field" style="gap:12px">
+      <div class="field">
+        <label for="assign-week">Semana del mes</label>
+        <select id="assign-week" class="select">
+          ${WEEK_SLOTS.map((w) => {
+            const range = getWeekDateRangeLabel(w.index, currentWeekIdx);
+            const tag = w.index === currentWeekIdx ? ' · Actual' : '';
+            return `<option value="${w.index}" ${w.index === initialWeekIdx ? 'selected' : ''}>${w.label} (${range}${tag})</option>`;
+          }).join('')}
+        </select>
+      </div>
+
       <div class="form-grid-2">
         <div class="field">
           <label for="assign-day">Día destino</label>
@@ -177,6 +195,7 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes', opt
       const form = body.querySelector('#assign-recipe-form');
       form.addEventListener('submit', (e) => {
         e.preventDefault();
+        const weekIndex = Number(body.querySelector('#assign-week').value);
         const dayId = body.querySelector('#assign-day').value;
         const [slotId, courseKey] = body.querySelector('#assign-target').value.split('|');
         const mode = body.querySelector('#assign-mode').value;
@@ -206,12 +225,13 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes', opt
         };
 
         if (slotId === 'comida') {
-          store.setLunchCourse(dayId, courseKey, payload, { dishIndex: 0, mode });
+          store.setLunchCourse(dayId, courseKey, payload, { dishIndex: 0, mode, weekIndex });
         } else {
-          store.setDinnerDish(dayId, payload, { dishIndex: 0, mode });
+          store.setDinnerDish(dayId, payload, { dishIndex: 0, mode, weekIndex });
         }
 
         const dayLabel = DAYS.find((d) => d.id === dayId)?.label || dayId;
+        const weekTag = ` (${WEEK_SLOTS[weekIndex]?.short || `Sem ${weekIndex + 1}`})`;
         const targetLabel =
           slotId === 'comida'
             ? courseKey === 'first'
@@ -220,7 +240,7 @@ export function openAssignToMenuSheet(recipe, store, defaultDayId = 'lunes', opt
             : MEAL_SLOTS[1].label;
         close();
         showToast(
-          `"${recipe.name}" ${allowLeftoverMode ? 'copiado a' : mode === 'add' ? 'añadido a' : 'guardado en'} ${dayLabel} · ${targetLabel}`,
+          `"${recipe.name}" ${allowLeftoverMode ? 'copiado a' : mode === 'add' ? 'añadido a' : 'guardado en'} ${dayLabel}${weekTag} · ${targetLabel}`,
           'ok'
         );
       });
