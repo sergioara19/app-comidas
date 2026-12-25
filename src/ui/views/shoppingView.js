@@ -61,11 +61,8 @@ function buildConsolidatedHistoryProducts(history = []) {
       }
     });
   });
-  return Array.from(map.values()).sort(
-    (a, b) =>
-      b.count - a.count ||
-      String(b.lastDateKey).localeCompare(String(a.lastDateKey)) ||
-      a.name.localeCompare(b.name, 'es')
+  return Array.from(map.values()).sort((a, b) =>
+    a.name.localeCompare(b.name, 'es', { sensitivity: 'base' })
   );
 }
 
@@ -523,7 +520,7 @@ export function renderShoppingView(container, { store, uiState }) {
         historyProducts.length
           ? `
         <p style="margin:0; font-size:12px; color:var(--text-secondary);">
-          Toca cualquier producto para añadirlo a tu <strong>lista de la compra</strong>. Borra productos de uno en uno con <strong>✕</strong>.
+          Ordenados alfabéticamente (A–Z). Toca cualquier producto para añadirlo a tu <strong>lista de la compra</strong> o bórralo con <strong>✕</strong>.
         </p>
         <div id="history-list-wrap">${renderHistoryListHtml(historySearchRaw)}</div>
       `
@@ -948,6 +945,61 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
       const sampleBtn = body.querySelector('#btn-sample-listonic');
 
       const locOrder = LOCATIONS.map((l) => l.id);
+      let showSkippedDetails = false;
+
+      const getSavedHistoryKeys = () => {
+        const set = new Set();
+        (store.getState().purchaseHistory || []).forEach((entry) => {
+          (entry.items || []).forEach((it) => {
+            const k = normalizeName(it.name);
+            if (k) set.add(k);
+          });
+        });
+        return set;
+      };
+
+      const getPendingShoppingKeys = () => {
+        const st = store.getState();
+        const set = new Set();
+        const pred = computePredictiveShoppingList(st);
+        (pred.autoItems || []).forEach((it) => {
+          if (!it.checked && it.key) set.add(it.key);
+        });
+        (st.shoppingManualItems || []).forEach((it) => {
+          if (!it.checked) {
+            const k = normalizeName(it.name);
+            if (k) set.add(k);
+          }
+        });
+        return set;
+      };
+
+      const applyTargetSelectionAndSkipSaved = (items) => {
+        const withSelection = applySelectionForTarget(items, targetMode, parsedMeta.hasExplicitMarks);
+        const savedKeys = targetMode === 'stock' ? getSavedHistoryKeys() : getPendingShoppingKeys();
+        const seenInPaste = new Set();
+
+        return withSelection.map((item) => {
+          const normName = normalizeName(item.name);
+          const normRaw = normalizeName(item.rawName || item.name);
+          const alreadySaved = Boolean(
+            (normName && savedKeys.has(normName)) || (normRaw && savedKeys.has(normRaw))
+          );
+          const duplicateInPaste = Boolean(
+            !alreadySaved &&
+              ((normName && seenInPaste.has(normName)) || (normRaw && seenInPaste.has(normRaw)))
+          );
+          if (normName) seenInPaste.add(normName);
+          if (normRaw) seenInPaste.add(normRaw);
+
+          return {
+            ...item,
+            alreadySaved,
+            duplicateInPaste,
+            selected: alreadySaved || duplicateInPaste ? false : item.selected,
+          };
+        });
+      };
 
       const updateModeUi = () => {
         body.querySelectorAll('[data-li-target]').forEach((b) => {
@@ -956,29 +1008,101 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
         updateStockRow.style.display = targetMode === 'stock' ? 'flex' : 'none';
         if (targetMode === 'shopping') {
           modeHelpEl.innerHTML =
-            '<strong>Modo Lista de la Compra:</strong> se marcan automáticamente <strong>solo los productos NO tachados</strong> (los que te faltan por comprar) para añadirlos a <em>Compra</em>.';
+            '<strong>Modo Lista de la Compra:</strong> se marcan <strong>solo los productos NO tachados</strong> que aún no estén en <em>Compra</em> (los ya añadidos se omiten automáticamente).';
           saveBtn.classList.remove('btn--ok');
           saveBtn.classList.add('btn--primary');
         } else {
           modeHelpEl.innerHTML =
-            '<strong>Modo Historial de compras y Stock:</strong> registra esta compra en tu <em>Historial semanal</em> (y si dejas marcada la casilla de abajo, suma también las cantidades a tu stock de Nevera / Congelador / Despensa).';
+            '<strong>Modo Historial de compras y Stock:</strong> añade a tu <em>Historial (A–Z)</em> solo los productos <strong>nuevos</strong> — los que ya tienes guardados en el historial se omiten automáticamente.';
           saveBtn.classList.remove('btn--primary');
           saveBtn.classList.add('btn--ok');
         }
       };
 
+      const renderDraftRow = (item, idx) => `
+        <div class="stock-row" style="padding:9px 10px; ${item.selected ? '' : 'opacity:0.55;'}">
+          <input type="checkbox" data-li-check="${idx}" ${item.selected ? 'checked' : ''} style="width:19px; height:19px; accent-color:var(--ok); flex-shrink:0;" />
+          <div class="stock-row__info">
+            <div class="stock-row__name" style="font-size:13.5px; ${item.isBought && targetMode === 'shopping' ? 'text-decoration:line-through;' : ''}">
+              ${escapeHtml(item.name)}
+            </div>
+            <div class="stock-row__sub">
+              ${
+                item.alreadySaved
+                  ? `<span class="chip chip--ok" style="font-size:10.5px; padding:1px 7px;">${
+                      targetMode === 'stock' ? '✓ Ya en historial (omitido)' : '✓ Ya en compra (omitido)'
+                    }</span>`
+                  : item.duplicateInPaste
+                  ? '<span class="chip" style="font-size:10.5px; padding:1px 7px;">Repetido (omitido)</span>'
+                  : item.isBought
+                  ? '<span class="chip chip--ok" style="font-size:10.5px; padding:1px 7px;">✓ Ya marcado</span>'
+                  : '<span class="chip chip--brand" style="font-size:10.5px; padding:1px 7px;">Nuevo</span>'
+              }
+              <button
+                type="button"
+                class="chip ${item.location === 'congelador' ? 'chip--ice' : item.location === 'despensa' ? 'chip--warn' : ''}"
+                data-li-action="cycle-loc"
+                data-idx="${idx}"
+                style="font-size:10.5px; padding:1px 7px;"
+              >
+                ${LOC_ICON[item.location]} ${LOC_LABEL[item.location]}
+              </button>
+            </div>
+          </div>
+          <div style="display:flex; align-items:center; gap:3px; flex-shrink:0;">
+            <button type="button" class="stepper__btn" data-li-action="dec-qty" data-idx="${idx}" aria-label="Restar" style="width:28px; height:32px; font-size:15px;">−</button>
+            <input
+              type="number"
+              step="any"
+              min="0.1"
+              class="input"
+              data-li-qty="${idx}"
+              value="${item.qty}"
+              style="width:46px; min-height:32px; padding:3px 4px; text-align:center; font-size:12.5px;"
+            />
+            <button type="button" class="stepper__btn" data-li-action="inc-qty" data-idx="${idx}" aria-label="Sumar" style="width:28px; height:32px; font-size:15px;">+</button>
+            <input
+              type="text"
+              class="input"
+              list="li-unit-list"
+              data-li-unit="${idx}"
+              value="${escapeHtml(item.unit)}"
+              aria-label="Unidad"
+              style="width:48px; min-height:32px; padding:3px 5px; text-align:center; font-size:11.5px;"
+            />
+          </div>
+        </div>
+      `;
+
       const renderReview = () => {
         const selectedCount = draftItems.filter((i) => i.selected).length;
+        const newEntries = [];
+        const skippedEntries = [];
+        draftItems.forEach((item, idx) => {
+          if (item.alreadySaved || item.duplicateInPaste) {
+            skippedEntries.push({ item, idx });
+          } else {
+            newEntries.push({ item, idx });
+          }
+        });
+        const skippedSavedCount = draftItems.filter((i) => i.alreadySaved).length;
+        const duplicatePasteCount = draftItems.filter((i) => i.duplicateInPaste).length;
+        const allNewSelected = newEntries.length > 0 && newEntries.every((e) => e.item.selected);
+
         saveBtn.disabled = selectedCount === 0;
         if (targetMode === 'shopping') {
           saveBtn.textContent =
             selectedCount > 0
               ? `🛒 Añadir ${selectedCount} producto${selectedCount > 1 ? 's' : ''} a Compra`
+              : skippedSavedCount > 0 && newEntries.length === 0
+              ? '✓ Todos ya están en tu Compra'
               : '🛒 Añadir a mi Lista de la Compra';
         } else {
           saveBtn.textContent =
             selectedCount > 0
               ? `✅ Guardar ${selectedCount} producto${selectedCount > 1 ? 's' : ''} en stock e historial`
+              : skippedSavedCount > 0 && newEntries.length === 0
+              ? '✓ Todos ya están en tu Historial'
               : '✅ Guardar compra en stock e historial';
         }
 
@@ -998,72 +1122,80 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
           return;
         }
 
-        const summaryNote =
-          targetMode === 'shopping' && parsedMeta.boughtCount > 0
-            ? `✓ ${parsedMeta.pendingCount} por comprar (${parsedMeta.boughtCount} ya marcados omitidos)`
-            : targetMode === 'stock' && parsedMeta.hasExplicitMarks
-            ? `✓ ${parsedMeta.boughtCount} marcados como comprados (${parsedMeta.pendingCount} pendientes sin marcar)`
-            : `✓ ${draftItems.length} productos detectados`;
+        let summaryNote = '';
+        if (newEntries.length === 0 && skippedSavedCount > 0) {
+          summaryNote =
+            targetMode === 'stock'
+              ? `✓ Todos los productos (${skippedSavedCount}) ya están en tu historial`
+              : `✓ Todos los productos (${skippedSavedCount}) ya están en tu Compra`;
+        } else {
+          const parts = [
+            `${selectedCount} nuevo${selectedCount === 1 ? '' : 's'} seleccionado${selectedCount === 1 ? '' : 's'}`,
+          ];
+          if (skippedSavedCount > 0) {
+            parts.push(
+              `${skippedSavedCount} ya guardado${skippedSavedCount === 1 ? '' : 's'} omitido${
+                skippedSavedCount === 1 ? '' : 's'
+              }`
+            );
+          }
+          if (duplicatePasteCount > 0) {
+            parts.push(
+              `${duplicatePasteCount} repetido${duplicatePasteCount === 1 ? '' : 's'} en el texto`
+            );
+          }
+          if (targetMode === 'shopping' && parsedMeta.boughtCount > 0) {
+            parts.push(`${parsedMeta.boughtCount} ya tachado${parsedMeta.boughtCount === 1 ? '' : 's'}`);
+          }
+          summaryNote = `✓ ${parts.join(' · ')}`;
+        }
+
+        const skippedNamesPreview = skippedEntries
+          .slice(0, 3)
+          .map((e) => e.item.name)
+          .join(', ');
+        const skippedExtra = skippedEntries.length > 3 ? ` y ${skippedEntries.length - 3} más` : '';
 
         reviewWrap.innerHTML = `
           <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:12.5px; font-weight:700; color:var(--ok);">
             <span>${escapeHtml(summaryNote)}</span>
-            <button type="button" class="btn btn--xs btn--soft" data-li-action="toggle-all">
-              ${selectedCount === draftItems.length ? 'Desmarcar' : 'Marcar todos'}
-            </button>
+            ${
+              newEntries.length > 0
+                ? `<button type="button" class="btn btn--xs btn--soft" data-li-action="toggle-all">
+                    ${allNewSelected ? 'Desmarcar nuevos' : 'Marcar nuevos'}
+                  </button>`
+                : ''
+            }
           </div>
-          ${draftItems
-            .map(
-              (item, idx) => `
-            <div class="stock-row" style="padding:9px 10px; ${item.selected ? '' : 'opacity:0.5;'}">
-              <input type="checkbox" data-li-check="${idx}" ${item.selected ? 'checked' : ''} style="width:19px; height:19px; accent-color:var(--ok); flex-shrink:0;" />
-              <div class="stock-row__info">
-                <div class="stock-row__name" style="font-size:13.5px; ${item.isBought && targetMode === 'shopping' ? 'text-decoration:line-through;' : ''}">
-                  ${escapeHtml(item.name)}
-                </div>
-                <div class="stock-row__sub">
-                  ${
-                    item.isBought
-                      ? '<span class="chip chip--ok" style="font-size:10.5px; padding:1px 7px;">✓ Ya marcado</span>'
-                      : '<span class="chip chip--brand" style="font-size:10.5px; padding:1px 7px;">Pendiente</span>'
-                  }
-                  <button
-                    type="button"
-                    class="chip ${item.location === 'congelador' ? 'chip--ice' : item.location === 'despensa' ? 'chip--warn' : ''}"
-                    data-li-action="cycle-loc"
-                    data-idx="${idx}"
-                    style="font-size:10.5px; padding:1px 7px;"
-                  >
-                    ${LOC_ICON[item.location]} ${LOC_LABEL[item.location]}
-                  </button>
-                </div>
+          ${
+            newEntries.length > 0
+              ? newEntries.map((e) => renderDraftRow(e.item, e.idx)).join('')
+              : `<div class="card card--soft" style="font-size:12.5px; color:var(--text-secondary); line-height:1.45;">
+                  No hay productos nuevos para importar${
+                    targetMode === 'stock'
+                      ? ' en tu historial'
+                      : ' en tu lista de la compra'
+                  }. Si quieres volver a añadir alguno igualmente, ábrelo abajo y márcalo.
+                </div>`
+          }
+          ${
+            skippedEntries.length > 0
+              ? `
+            <details id="li-skipped-details" class="card card--soft" style="padding:8px 10px;" ${
+              showSkippedDetails || newEntries.length === 0 ? 'open' : ''
+            }>
+              <summary style="cursor:pointer; font-size:12px; font-weight:700; color:var(--text-secondary); line-height:1.4;">
+                ⏭️ ${skippedEntries.length} ya guardado${skippedEntries.length === 1 ? '' : 's'} omitido${
+                  skippedEntries.length === 1 ? '' : 's'
+                } (${escapeHtml(skippedNamesPreview)}${escapeHtml(skippedExtra)})
+              </summary>
+              <div style="display:flex; flex-direction:column; gap:6px; margin-top:8px;">
+                ${skippedEntries.map((e) => renderDraftRow(e.item, e.idx)).join('')}
               </div>
-              <div style="display:flex; align-items:center; gap:3px; flex-shrink:0;">
-                <button type="button" class="stepper__btn" data-li-action="dec-qty" data-idx="${idx}" aria-label="Restar" style="width:28px; height:32px; font-size:15px;">−</button>
-                <input
-                  type="number"
-                  step="any"
-                  min="0.1"
-                  class="input"
-                  data-li-qty="${idx}"
-                  value="${item.qty}"
-                  style="width:46px; min-height:32px; padding:3px 4px; text-align:center; font-size:12.5px;"
-                />
-                <button type="button" class="stepper__btn" data-li-action="inc-qty" data-idx="${idx}" aria-label="Sumar" style="width:28px; height:32px; font-size:15px;">+</button>
-                <input
-                  type="text"
-                  class="input"
-                  list="li-unit-list"
-                  data-li-unit="${idx}"
-                  value="${escapeHtml(item.unit)}"
-                  aria-label="Unidad"
-                  style="width:48px; min-height:32px; padding:3px 5px; text-align:center; font-size:11.5px;"
-                />
-              </div>
-            </div>
+            </details>
           `
-            )
-            .join('')}
+              : ''
+          }
           <datalist id="li-unit-list">
             <option value="uds"></option>
             <option value="paquetes"></option>
@@ -1078,9 +1210,17 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
             <option value="tupper"></option>
           </datalist>
         `;
+
+        const skippedDetailsEl = reviewWrap.querySelector('#li-skipped-details');
+        if (skippedDetailsEl) {
+          skippedDetailsEl.addEventListener('toggle', () => {
+            showSkippedDetails = skippedDetailsEl.open;
+          });
+        }
       };
 
       const parseFromTextarea = () => {
+        showSkippedDetails = false;
         const res = parseListonicText(textarea.value, store.getState().inventory);
         parsedMeta = {
           hasExplicitMarks: res.hasExplicitMarks,
@@ -1088,15 +1228,16 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
           boughtCount: res.boughtCount,
           onlyLinkShared: res.onlyLinkShared,
         };
-        draftItems = applySelectionForTarget(res.items, targetMode, res.hasExplicitMarks);
+        draftItems = applyTargetSelectionAndSkipSaved(res.items);
         renderReview();
       };
 
       body.querySelectorAll('[data-li-target]').forEach((tabBtn) => {
         tabBtn.addEventListener('click', () => {
           targetMode = tabBtn.dataset.liTarget;
+          showSkippedDetails = false;
           updateModeUi();
-          draftItems = applySelectionForTarget(draftItems, targetMode, parsedMeta.hasExplicitMarks);
+          draftItems = applyTargetSelectionAndSkipSaved(draftItems);
           renderReview();
         });
       });
@@ -1131,8 +1272,9 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
         const action = btn.dataset.liAction;
 
         if (action === 'toggle-all') {
-          const allChecked = draftItems.every((i) => i.selected);
-          draftItems.forEach((i) => {
+          const eligible = draftItems.filter((i) => !i.alreadySaved && !i.duplicateInPaste);
+          const allChecked = eligible.length > 0 && eligible.every((i) => i.selected);
+          eligible.forEach((i) => {
             i.selected = !allChecked;
           });
           renderReview();
