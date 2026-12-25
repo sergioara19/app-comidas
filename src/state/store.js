@@ -136,6 +136,10 @@ class AppStore {
       shoppingDismissedAuto: parsed.shoppingDismissedAuto || {},
       purchaseHistory: Array.isArray(parsed.purchaseHistory) ? parsed.purchaseHistory : [],
       customRecipes: Array.isArray(parsed.customRecipes) ? parsed.customRecipes : [],
+      barcodeCatalog:
+        parsed.barcodeCatalog && typeof parsed.barcodeCatalog === 'object' && !Array.isArray(parsed.barcodeCatalog)
+          ? { ...parsed.barcodeCatalog }
+          : {},
     };
   }
 
@@ -823,14 +827,17 @@ class AppStore {
   }
 
   /**
-   * Importa una compra realizada desde Listonic:
-   * - Actualiza el stock en Nevera / Congelador / Despensa
+   * Importa una compra realizada (desde Listonic, escáner de código de barras o foto IA):
+   * - Actualiza el stock en Nevera / Congelador / Despensa (si `updateInventory` está activo)
    * - Limpia coincidencias de la lista de la compra
    * - Registra la compra en el historial semanal (purchaseHistory)
    */
-  importPurchaseFromListonic(items = [], { updateInventory = true, clearFromShopping = true } = {}) {
+  importPurchaseFromListonic(
+    items = [],
+    { updateInventory = true, clearFromShopping = true, source = 'listonic' } = {}
+  ) {
     const valid = items.filter((i) => i && String(i.name || '').trim());
-    if (!valid.length) return 0;
+    if (!valid.length) return { total: 0, byLoc: { nevera: 0, congelador: 0, despensa: 0 } };
 
     const boughtLog = [];
 
@@ -855,7 +862,7 @@ class AppStore {
       boughtLog.push({ name, qty: qtyVal, unit: unitVal, location: loc });
     });
 
-    this._recordPurchaseHistory(boughtLog, 'listonic');
+    this._recordPurchaseHistory(boughtLog, source);
     this._emit();
 
     const byLoc = { nevera: 0, congelador: 0, despensa: 0 };
@@ -863,6 +870,31 @@ class AppStore {
       if (byLoc[b.location] !== undefined) byLoc[b.location] += 1;
     });
     return { total: boughtLog.length, byLoc };
+  }
+
+  // -------------------- MEMORIA LOCAL DE CÓDIGOS DE BARRAS --------------------
+
+  getLearnedBarcode(rawCode = '') {
+    const code = String(rawCode || '').replace(/[^\d]/g, '').trim();
+    if (!code || !this.state.barcodeCatalog) return null;
+    return this.state.barcodeCatalog[code] || null;
+  }
+
+  saveLearnedBarcode(rawCode, { name, qty = 1, unit = 'uds', location = 'despensa' } = {}) {
+    const code = String(rawCode || '').replace(/[^\d]/g, '').trim();
+    const cleanName = String(name || '').trim();
+    if (!code || !cleanName) return;
+    if (!this.state.barcodeCatalog || typeof this.state.barcodeCatalog !== 'object') {
+      this.state.barcodeCatalog = {};
+    }
+    this.state.barcodeCatalog[code] = {
+      name: cleanName,
+      qty: Math.max(0.1, Number(qty) || 1),
+      unit: String(unit || 'uds').trim(),
+      location: location || 'despensa',
+      updatedAt: new Date().toISOString(),
+    };
+    this._emit(['inventory']);
   }
 
   /**

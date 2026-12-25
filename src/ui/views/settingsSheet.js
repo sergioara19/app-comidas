@@ -1,5 +1,6 @@
 import { getLocalDateKey } from '../../domain/constants.js';
 import { getTomorrowDefrostPlan, sendDefrostNotification } from '../../domain/defrostEngine.js';
+import { getGeminiApiKey, isGeminiConfigured, setGeminiApiKey } from '../../services/productScanService.js';
 import { syncAdapter } from '../../services/syncAdapter.js';
 import { escapeHtml, openSheet, showToast } from '../uiHelpers.js';
 import { openListonicHubSheet } from './shoppingView.js';
@@ -85,6 +86,44 @@ export function openSettingsSheet({ store, uiState = {}, deferredInstallPrompt, 
           <span style="font-size:12px; font-weight:650;">${syncStatusLabel}</span>
         </div>
         ${syncSectionHtml}
+      </section>
+
+      <!-- Escáner de productos (Código de barras + Foto IA Gemini) -->
+      <section class="card card--soft" style="display:flex; flex-direction:column; gap:9px;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+          <strong>📷 Escáner (Código de barras + Foto IA)</strong>
+          <span style="font-size:11.5px; font-weight:650; color:${isGeminiConfigured() ? 'var(--ok)' : 'var(--text-secondary)'};">
+            ${isGeminiConfigured() ? '🟢 IA activa' : '📊 Solo barras'}
+          </span>
+        </div>
+        <p style="margin:0; font-size:12px; color:var(--text-secondary); line-height:1.45;">
+          El <strong>código de barras</strong> funciona siempre gratis (${
+            Object.keys(state.barcodeCatalog || {}).length
+          } productos aprendidos en memoria). Si añades tu clave gratuita de <strong>Google Gemini</strong>, también podrás hacer fotos a productos sin código o al ticket entero del súper.
+        </p>
+        <div class="field">
+          <label for="set-gemini-key">Clave API de Google Gemini (solo se guarda en este móvil)</label>
+          <div style="display:flex; gap:6px;">
+            <input
+              id="set-gemini-key"
+              type="password"
+              class="input"
+              placeholder="AIza... (opcional)"
+              value="${escapeHtml(getGeminiApiKey())}"
+              style="flex:1 1 auto; min-height:40px; font-size:13px;"
+            />
+            <button type="button" id="btn-save-gemini-key" class="btn btn--ok btn--sm" style="min-height:40px;">Guardar</button>
+          </div>
+        </div>
+        <a
+          href="https://aistudio.google.com/apikey"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="ext-link-pill"
+          style="align-self:flex-start;"
+        >
+          🔑 Crear clave gratis en Google AI Studio ↗
+        </a>
       </section>
 
       <!-- Integración opcional con Listonic -->
@@ -272,6 +311,20 @@ export function openSettingsSheet({ store, uiState = {}, deferredInstallPrompt, 
       logoutBtn.addEventListener('click', async () => {
         await syncAdapter.signOut();
         showToast('Sesión familiar cerrada (tus datos locales siguen aquí)');
+        renderBody(body, close);
+      });
+    }
+
+    const geminiKeyInput = body.querySelector('#set-gemini-key');
+    const saveGeminiBtn = body.querySelector('#btn-save-gemini-key');
+    if (saveGeminiBtn && geminiKeyInput) {
+      saveGeminiBtn.addEventListener('click', () => {
+        const val = geminiKeyInput.value.trim();
+        setGeminiApiKey(val);
+        showToast(
+          val ? 'Clave de Google Gemini guardada en este móvil' : 'Clave de Gemini eliminada',
+          'ok'
+        );
         renderBody(body, close);
       });
     }

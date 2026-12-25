@@ -43,14 +43,27 @@ export function showToast(message, variant = 'default', durationMs = 2800) {
 }
 
 let activeKeyHandler = null;
+let activeOnClose = null;
 
-export function openSheet({ title, contentHtml, onMount }) {
+export function openSheet({ title, contentHtml, onMount, onClose }) {
   const backdrop = document.getElementById('sheet-backdrop');
   const titleEl = document.getElementById('sheet-title');
   const bodyEl = document.getElementById('sheet-body');
   const closeBtn = document.getElementById('sheet-close-btn');
   if (!backdrop || !titleEl || !bodyEl) return;
 
+  // Limpiar recurso previo (ej. cámara) si se reemplaza una hoja abierta por otra
+  if (typeof activeOnClose === 'function') {
+    const prevCleanup = activeOnClose;
+    activeOnClose = null;
+    try {
+      prevCleanup();
+    } catch {
+      /* ignore cleanup error */
+    }
+  }
+
+  activeOnClose = typeof onClose === 'function' ? onClose : null;
   titleEl.textContent = title;
   bodyEl.innerHTML = contentHtml;
   backdrop.hidden = false;
@@ -75,6 +88,15 @@ export function openSheet({ title, contentHtml, onMount }) {
 }
 
 export function closeSheet() {
+  if (typeof activeOnClose === 'function') {
+    const cleanup = activeOnClose;
+    activeOnClose = null;
+    try {
+      cleanup();
+    } catch {
+      /* ignore cleanup error */
+    }
+  }
   const backdrop = document.getElementById('sheet-backdrop');
   const bodyEl = document.getElementById('sheet-body');
   if (backdrop) backdrop.hidden = true;

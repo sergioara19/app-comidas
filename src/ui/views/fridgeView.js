@@ -1,6 +1,7 @@
 import { LOCATIONS, STOCK_STATUSES } from '../../domain/constants.js';
 import { formatNumber, stripAccents } from '../../domain/normalizer.js';
 import { escapeHtml, openSheet, showToast } from '../uiHelpers.js';
+import { openProductScannerSheet } from './scannerSheet.js';
 
 const FRIDGE_TABS = [
   { id: 'nevera', label: 'Nevera', icon: '🧊' },
@@ -56,6 +57,9 @@ export function renderFridgeView(container, { store, uiState }) {
           value="${escapeHtml(query)}"
         />
       </div>
+      <button type="button" class="btn btn--soft-brand btn--sm" data-action="scan-stock" title="Escanear código de barras o foto" style="min-height:44px; padding:0 11px;">
+        📷
+      </button>
       <button type="button" class="btn btn--primary btn--sm" data-action="add-stock" style="min-height:44px;">
         + Añadir
       </button>
@@ -192,6 +196,15 @@ function bindFridgeEvents(container, { store, uiState, activeLocation }) {
 
     if (action === 'cycle-status') {
       store.cycleInventoryStatus(btn.dataset.id);
+      return;
+    }
+
+    if (action === 'scan-stock') {
+      openProductScannerSheet(store, {
+        defaultTab: 'barcode',
+        defaultDestination: 'stock',
+        defaultLocation: activeLocation,
+      });
       return;
     }
 

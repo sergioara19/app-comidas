@@ -6,7 +6,7 @@ const FIREBASE_SDK_VER = '11.1.0';
 
 const SECTION_KEYS = {
   menu: ['menu', 'monthlyMenus'],
-  inventory: ['inventory'],
+  inventory: ['inventory', 'barcodeCatalog'],
   shopping: ['shoppingManualItems', 'shoppingCheckedAuto', 'shoppingDismissedAuto'],
   daily: ['defrostDoneByDate', 'lastDefrostNotifiedDate', 'cookedLog'],
   history: ['purchaseHistory'],

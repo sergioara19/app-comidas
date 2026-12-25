@@ -1,7 +1,7 @@
 /* ==========================================================================
    MesaViva · Service Worker (Offline-First con revalidación sin caché HTTP obsoleta)
    ========================================================================== */
-const CACHE_NAME = 'mesaviva-pwa-v23';
+const CACHE_NAME = 'mesaviva-pwa-v24';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -12,10 +12,10 @@ const APP_SHELL_ASSETS = [
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png',
-  './src/styles/tokens.css?v=23',
-  './src/styles/base.css?v=23',
-  './src/styles/components.css?v=23',
-  './src/main.js?v=23',
+  './src/styles/tokens.css?v=24',
+  './src/styles/base.css?v=24',
+  './src/styles/components.css?v=24',
+  './src/main.js?v=24',
   './src/data/seedData.js',
   './src/state/store.js',
   './src/domain/constants.js',
@@ -29,11 +29,13 @@ const APP_SHELL_ASSETS = [
   './src/services/firebaseConfig.js',
   './src/services/syncAdapter.js',
   './src/services/aiRecipeService.js',
+  './src/services/productScanService.js',
   './src/ui/uiHelpers.js',
   './src/ui/views/menuView.js',
   './src/ui/views/fridgeView.js',
   './src/ui/views/freezerView.js',
   './src/ui/views/shoppingView.js',
+  './src/ui/views/scannerSheet.js',
   './src/ui/views/recipesView.js',
   './src/ui/views/settingsSheet.js',
 ];

@@ -4,6 +4,7 @@ import { getAllMealIngredients } from '../../domain/mealModel.js';
 import { ingredientsMatch, stripAccents } from '../../domain/normalizer.js';
 import { escapeHtml } from '../uiHelpers.js';
 import { openStockEditorSheet, renderStockRow } from './fridgeView.js';
+import { openProductScannerSheet } from './scannerSheet.js';
 
 /**
  * Encuentra en qué días del menú semanal se usa un producto congelado concreto.
@@ -121,6 +122,9 @@ export function renderFreezerView(container, { store, uiState }) {
           value="${escapeHtml(query)}"
         />
       </div>
+      <button type="button" class="btn btn--soft-ice btn--sm" data-action="scan-frozen" title="Escanear producto congelado" style="min-height:44px; padding:0 11px;">
+        📷
+      </button>
       <button type="button" class="btn btn--ice btn--sm" data-action="add-frozen" style="min-height:44px;">
         + Añadir
       </button>
@@ -223,6 +227,15 @@ function bindFreezerEvents(container, { store, uiState }) {
 
     if (action === 'cycle-status') {
       store.cycleInventoryStatus(btn.dataset.id);
+      return;
+    }
+
+    if (action === 'scan-frozen') {
+      openProductScannerSheet(store, {
+        defaultTab: 'barcode',
+        defaultDestination: 'stock',
+        defaultLocation: 'congelador',
+      });
       return;
     }
 

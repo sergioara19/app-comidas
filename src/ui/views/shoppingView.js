@@ -13,6 +13,7 @@ import {
   shareToListonic,
 } from '../../domain/shoppingEngine.js';
 import { escapeHtml, openSheet, showToast } from '../uiHelpers.js';
+import { openProductScannerSheet } from './scannerSheet.js';
 
 const LOC_ICON = {
   nevera: '🧊',
@@ -93,13 +94,21 @@ export function renderShoppingView(container, { store, uiState }) {
   const listonicAssistantText = buildListonicAssistantText(autoItems, manualItems, includeQty);
 
   container.innerHTML = `
-    <!-- Añadir producto rápido (siempre arriba para anotar al vuelo) -->
-    <section class="card" style="padding:11px 12px;">
+    <!-- Añadir producto rápido o escanear código/foto (siempre arriba) -->
+    <section class="card" style="padding:11px 12px; display:flex; flex-direction:column; gap:8px;">
       <form id="manual-shop-form" style="display:flex; gap:6px;">
         <input type="text" id="manual-shop-name" class="input" placeholder="Añadir a la compra (ej. Leche, Galletas...)" style="flex:1.6 1 0; min-height:42px;" required />
         <input type="text" id="manual-shop-qty" class="input" placeholder="Cant." style="flex:0.65 1 0; min-height:42px;" />
         <button type="submit" class="btn btn--primary btn--sm" style="min-height:42px; min-width:44px;" aria-label="Añadir">+</button>
       </form>
+      <div class="btn-row">
+        <button type="button" class="btn btn--xs btn--soft-brand" data-action="open-scanner-barcode">
+          📊 Escanear código de barras
+        </button>
+        <button type="button" class="btn btn--xs btn--soft-ok" data-action="open-scanner-photo">
+          📷 Foto producto / ticket
+        </button>
+      </div>
     </section>
 
     <!-- Selector de ciclo predictivo + acceso compacto opcional a Listonic -->
@@ -443,8 +452,16 @@ export function renderShoppingView(container, { store, uiState }) {
                   <span style="font-size:12px; color:var(--text-secondary);"> · ${(entry.items || []).length} productos</span>
                 </div>
                 <div style="display:flex; align-items:center; gap:6px;">
-                  <span class="chip ${entry.source === 'listonic' ? 'chip--ok' : 'chip--brand'}" style="font-size:10.5px; padding:2px 7px;">
-                    ${entry.source === 'listonic' ? '📲 Listonic' : '🛒 MesaViva'}
+                  <span class="chip ${entry.source === 'listonic' || entry.source === 'scan' || entry.source === 'photo' ? 'chip--ok' : 'chip--brand'}" style="font-size:10.5px; padding:2px 7px;">
+                    ${
+                      entry.source === 'listonic'
+                        ? '📲 Listonic'
+                        : entry.source === 'scan'
+                        ? '📊 Escáner'
+                        : entry.source === 'photo'
+                        ? '📷 Foto IA'
+                        : '🛒 MesaViva'
+                    }
                   </span>
                   <button type="button" class="icon-btn icon-btn--sm" data-action="delete-history" data-id="${entry.id}" title="Borrar registro" aria-label="Borrar registro">✕</button>
                 </div>
@@ -609,13 +626,23 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
       return;
     }
 
+    if (action === 'open-scanner-barcode') {
+      openProductScannerSheet(store, { defaultTab: 'barcode', defaultDestination: 'stock' });
+      return;
+    }
+
+    if (action === 'open-scanner-photo') {
+      openProductScannerSheet(store, { defaultTab: 'photo', defaultDestination: 'stock' });
+      return;
+    }
+
     if (action === 'open-listonic-hub') {
       openListonicHubSheet(store, uiState);
       return;
     }
 
     if (action === 'open-import-listonic') {
-      openListonicImportSheet(store, '');
+      openListonicImportSheet(store, '', { defaultTarget: 'stock' });
       return;
     }
 
@@ -813,7 +840,7 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
           🛒 Añadir a Compra
         </button>
         <button type="button" class="segmented__btn ${targetMode === 'stock' ? 'is-active' : ''}" data-li-target="stock">
-          🧊 Guardar en Stock
+          🧾 Historial y Stock
         </button>
       </div>
 
@@ -864,7 +891,7 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
           saveBtn.classList.add('btn--primary');
         } else {
           modeHelpEl.innerHTML =
-            '<strong>Modo Guardar en Stock:</strong> guarda los productos ya comprados en <em>Nevera / Congelador / Despensa</em> y los registra en tu historial semanal.';
+            '<strong>Modo Historial de compras y Stock:</strong> registra esta compra en tu <em>Historial semanal</em> (y si dejas marcada la casilla de abajo, suma también las cantidades a tu stock de Nevera / Congelador / Despensa).';
           saveBtn.classList.remove('btn--primary');
           saveBtn.classList.add('btn--ok');
         }
@@ -1106,9 +1133,11 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
             3400
           );
         } else {
+          const updateStock = updateStockChk.checked;
           const res = store.importPurchaseFromListonic(chosen, {
-            updateInventory: updateStockChk.checked,
-            clearFromShopping: true,
+            updateInventory: updateStock,
+            clearFromShopping: updateStock,
+            source: 'listonic',
           });
           const parts = [];
           if (res.byLoc.nevera) parts.push(`${res.byLoc.nevera} Nevera`);
@@ -1116,7 +1145,9 @@ export function openListonicImportSheet(store, initialText = '', { defaultTarget
           if (res.byLoc.despensa) parts.push(`${res.byLoc.despensa} Despensa`);
           close();
           showToast(
-            `Guardado (${res.total}): ${parts.join(', ')} + Historial`,
+            updateStock
+              ? `Guardado en Historial + Stock (${res.total}): ${parts.join(', ')}`
+              : `${res.total} producto${res.total > 1 ? 's' : ''} añadido${res.total > 1 ? 's' : ''} al Historial de compras`,
             'ok',
             4200
           );

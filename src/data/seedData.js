@@ -374,6 +374,7 @@ export function createSeedState() {
     shoppingDismissedAuto: {},
     purchaseHistory: [],
     customRecipes: [],
+    barcodeCatalog: {},
   };
 }
 
