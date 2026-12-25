@@ -97,16 +97,88 @@ export function renderShoppingView(container, { store, uiState }) {
   const manualItems = state.shoppingManualItems || [];
   const history = state.purchaseHistory || [];
   const historyProducts = buildConsolidatedHistoryProducts(history);
-  const historySearch = (uiState.historySearch || '').trim();
-  const normHistorySearch = normalizeName(historySearch);
-  const filteredHistoryProducts = normHistorySearch
-    ? historyProducts.filter((p) => normalizeName(p.name).includes(normHistorySearch))
-    : historyProducts;
+  const historySearchRaw = uiState.historySearch || '';
 
   const pendingKeys = new Set([
     ...autoItems.filter((i) => !i.checked).map((i) => i.key),
     ...manualItems.filter((i) => !i.checked).map((i) => normalizeName(i.name)),
   ]);
+
+  const renderHistoryListHtml = (rawQuery) => {
+    const tokens = normalizeName(rawQuery.trim()).split(' ').filter(Boolean);
+    const list = tokens.length
+      ? historyProducts.filter((p) => {
+          const norm = normalizeName(p.name);
+          return tokens.every((t) => norm.includes(t));
+        })
+      : historyProducts;
+
+    if (!list.length) {
+      return `<p style="margin:0; font-size:12.5px; color:var(--text-muted); text-align:center;">Sin resultados para "${escapeHtml(rawQuery.trim())}".</p>`;
+    }
+
+    return `
+      <div class="stock-list">
+        ${list
+          .map((item) => {
+            const inList = pendingKeys.has(item.key);
+            return `
+          <div class="shop-item" style="padding:9px 10px; align-items:center;">
+            <button
+              type="button"
+              data-action="readd-frequent"
+              data-key="${escapeHtml(item.key)}"
+              data-name="${escapeHtml(item.name)}"
+              data-qty="${escapeHtml(item.qtyLabel)}"
+              data-loc="${escapeHtml(item.location)}"
+              style="flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:10px; text-align:left; background:none; border:none; padding:0; cursor:pointer;"
+              title="Tocar para añadir a tu lista de la compra"
+            >
+              <span
+                class="check-circle ${inList ? 'is-checked' : ''}"
+                style="border-radius:50%; ${
+                  inList
+                    ? ''
+                    : 'border-color:var(--brand); color:var(--brand); font-weight:800; font-size:15px;'
+                }"
+                aria-hidden="true"
+              >
+                ${inList ? '✓' : '+'}
+              </span>
+              <div class="shop-item__body">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                  <span class="shop-item__name" style="font-size:14px;">${escapeHtml(item.name)}</span>
+                  <span class="chip ${inList ? 'chip--ok' : ''}" style="font-size:11px; padding:1px 7px; flex-shrink:0;">
+                    ${inList ? '✓ En lista' : escapeHtml(item.qtyLabel)}
+                  </span>
+                </div>
+                <div class="shop-item__reason">
+                  ${LOC_ICON[item.location] || '🧊'} ${LOC_LABEL[item.location] || 'Nevera'} · ${escapeHtml(
+              item.qtyLabel
+            )}${item.count > 1 ? ` · ×${item.count}` : ''}${
+              item.lastDateKey ? ` · ${escapeHtml(formatDateEs(item.lastDateKey))}` : ''
+            }
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              class="icon-btn icon-btn--sm"
+              data-action="delete-history-item"
+              data-key="${escapeHtml(item.key)}"
+              data-name="${escapeHtml(item.name)}"
+              title="Quitar ${escapeHtml(item.name)} del historial"
+              aria-label="Quitar ${escapeHtml(item.name)} del historial"
+            >
+              ✕
+            </button>
+          </div>
+        `;
+          })
+          .join('')}
+      </div>
+    `;
+  };
 
   const pendingAuto = autoItems.filter((i) => !i.checked).length;
   const pendingManual = manualItems.filter((i) => !i.checked).length;
@@ -440,7 +512,7 @@ export function renderShoppingView(container, { store, uiState }) {
             type="search"
             id="history-search-input"
             placeholder="Buscar en tu historial..."
-            value="${escapeHtml(historySearch)}"
+            value="${escapeHtml(historySearchRaw)}"
           />
         </div>
       `
@@ -453,71 +525,7 @@ export function renderShoppingView(container, { store, uiState }) {
         <p style="margin:0; font-size:12px; color:var(--text-secondary);">
           Toca cualquier producto para añadirlo a tu <strong>lista de la compra</strong>. Borra productos de uno en uno con <strong>✕</strong>.
         </p>
-        ${
-          filteredHistoryProducts.length
-            ? `
-          <div class="stock-list">
-            ${filteredHistoryProducts
-              .map((item) => {
-                const inList = pendingKeys.has(item.key);
-                return `
-              <div class="shop-item" style="padding:9px 10px; align-items:center;">
-                <button
-                  type="button"
-                  data-action="readd-frequent"
-                  data-key="${escapeHtml(item.key)}"
-                  data-name="${escapeHtml(item.name)}"
-                  data-qty="${escapeHtml(item.qtyLabel)}"
-                  data-loc="${escapeHtml(item.location)}"
-                  style="flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:10px; text-align:left; background:none; border:none; padding:0; cursor:pointer;"
-                  title="Tocar para añadir a tu lista de la compra"
-                >
-                  <span
-                    class="check-circle ${inList ? 'is-checked' : ''}"
-                    style="border-radius:50%; ${
-                      inList
-                        ? ''
-                        : 'border-color:var(--brand); color:var(--brand); font-weight:800; font-size:15px;'
-                    }"
-                    aria-hidden="true"
-                  >
-                    ${inList ? '✓' : '+'}
-                  </span>
-                  <div class="shop-item__body">
-                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
-                      <span class="shop-item__name" style="font-size:14px;">${escapeHtml(item.name)}</span>
-                      <span class="chip ${inList ? 'chip--ok' : ''}" style="font-size:11px; padding:1px 7px; flex-shrink:0;">
-                        ${inList ? '✓ En lista' : escapeHtml(item.qtyLabel)}
-                      </span>
-                    </div>
-                    <div class="shop-item__reason">
-                      ${LOC_ICON[item.location] || '🧊'} ${LOC_LABEL[item.location] || 'Nevera'} · ${escapeHtml(
-                  item.qtyLabel
-                )}${item.count > 1 ? ` · ×${item.count}` : ''}${
-                  item.lastDateKey ? ` · ${escapeHtml(formatDateEs(item.lastDateKey))}` : ''
-                }
-                    </div>
-                  </div>
-                </button>
-                <button
-                  type="button"
-                  class="icon-btn icon-btn--sm"
-                  data-action="delete-history-item"
-                  data-key="${escapeHtml(item.key)}"
-                  data-name="${escapeHtml(item.name)}"
-                  title="Quitar ${escapeHtml(item.name)} del historial"
-                  aria-label="Quitar ${escapeHtml(item.name)} del historial"
-                >
-                  ✕
-                </button>
-              </div>
-            `;
-              })
-              .join('')}
-          </div>
-        `
-            : `<p style="margin:0; font-size:12.5px; color:var(--text-muted); text-align:center;">Sin resultados para "${escapeHtml(historySearch)}".</p>`
-        }
+        <div id="history-list-wrap">${renderHistoryListHtml(historySearchRaw)}</div>
       `
           : `
         <p style="margin:0; font-size:12.5px; color:var(--text-secondary); line-height:1.45;">
@@ -528,10 +536,21 @@ export function renderShoppingView(container, { store, uiState }) {
     </section>
   `;
 
-  bindShoppingEvents(container, { store, uiState, autoItems, listonicText, listonicAssistantText, activeCycle });
+  bindShoppingEvents(container, {
+    store,
+    uiState,
+    autoItems,
+    listonicText,
+    listonicAssistantText,
+    activeCycle,
+    renderHistoryListHtml,
+  });
 }
 
-function bindShoppingEvents(container, { store, uiState, autoItems, listonicText, listonicAssistantText, activeCycle }) {
+function bindShoppingEvents(
+  container,
+  { store, uiState, autoItems, listonicText, listonicAssistantText, activeCycle, renderHistoryListHtml }
+) {
   const qtyToggle = container.querySelector('#chk-listonic-qty');
   if (qtyToggle) {
     qtyToggle.addEventListener('change', (e) => {
@@ -547,16 +566,11 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
   }
 
   const historySearchInput = container.querySelector('#history-search-input');
-  if (historySearchInput) {
+  const historyListWrap = container.querySelector('#history-list-wrap');
+  if (historySearchInput && historyListWrap) {
     historySearchInput.addEventListener('input', (e) => {
       uiState.historySearch = e.target.value;
-      const pos = e.target.selectionStart;
-      uiState.rerender();
-      const refreshed = document.getElementById('history-search-input');
-      if (refreshed) {
-        refreshed.focus();
-        if (typeof pos === 'number') refreshed.setSelectionRange(pos, pos);
-      }
+      historyListWrap.innerHTML = renderHistoryListHtml(e.target.value);
     });
   }
 

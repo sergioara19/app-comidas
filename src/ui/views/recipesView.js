@@ -447,7 +447,8 @@ function renderStockMode(container, { store, uiState, state, tabsHtml }) {
 
 function renderMyRecipesMode(container, { store, uiState, state, tabsHtml }) {
   const customRecipes = state.customRecipes || [];
-  const search = (uiState.myRecipesSearch || '').trim();
+  const searchRaw = uiState.myRecipesSearch || '';
+  const search = searchRaw.trim();
   const normSearch = normalizeName(search);
 
   const filtered = normSearch
@@ -488,7 +489,7 @@ function renderMyRecipesMode(container, { store, uiState, state, tabsHtml }) {
           type="search"
           id="my-recipes-search"
           placeholder="Buscar en tus recetas o ingredientes..."
-          value="${escapeHtml(search)}"
+          value="${escapeHtml(searchRaw)}"
         />
       </div>
     `
