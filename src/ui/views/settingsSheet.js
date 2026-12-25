@@ -120,6 +120,21 @@ export function openSettingsSheet({ store, uiState = {}, deferredInstallPrompt, 
           </div>
         </div>
 
+        <div class="field">
+          <label for="set-defrost-wa">💬 Teléfono WhatsApp para avisos (opcional)</label>
+          <input
+            id="set-defrost-wa"
+            class="input"
+            type="tel"
+            inputmode="tel"
+            placeholder="Vacío = elegir contacto/grupo · Ej. 612345678"
+            value="${escapeHtml(state.settings.defrostWhatsAppPhone || '')}"
+          />
+          <span style="font-size:11.5px; color:var(--text-secondary);">
+            Si pones un número, el botón <strong>💬 WhatsApp</strong> del aviso abrirá directamente ese chat con el mensaje ya escrito.
+          </span>
+        </div>
+
         <label style="display:flex; align-items:center; gap:9px; font-size:13.5px; font-weight:600; cursor:pointer;">
           <input id="set-defrost-enabled" type="checkbox" ${state.settings.defrostNotificationsEnabled ? 'checked' : ''} style="width:19px; height:19px; accent-color:var(--ice);" />
           Enviar notificación PWA si mañana hay congelados
@@ -279,11 +294,21 @@ export function openSettingsSheet({ store, uiState = {}, deferredInstallPrompt, 
     // --- Descongelación ---
     const timeInput = body.querySelector('#set-defrost-time');
     const familyInput = body.querySelector('#set-family-size');
+    const waPhoneInput = body.querySelector('#set-defrost-wa');
     const enabledChk = body.querySelector('#set-defrost-enabled');
 
     timeInput.addEventListener('change', () => {
       store.updateSettings({ defrostTime: timeInput.value || '20:00' });
       showToast(`Hora de aviso actualizada a las ${timeInput.value}`, 'ice');
+    });
+
+    waPhoneInput.addEventListener('change', () => {
+      const cleaned = waPhoneInput.value.trim();
+      store.updateSettings({ defrostWhatsAppPhone: cleaned });
+      showToast(
+        cleaned ? 'Teléfono de WhatsApp guardado para los avisos' : 'WhatsApp abrirá selector de chat/grupo',
+        'ok'
+      );
     });
 
     familyInput.addEventListener('change', () => {

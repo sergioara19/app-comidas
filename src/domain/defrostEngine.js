@@ -174,3 +174,42 @@ export function getDayFrozenSummary(menu) {
   });
   return map;
 }
+
+/**
+ * Genera el texto formateado para enviar por WhatsApp el recordatorio de descongelación.
+ */
+export function buildDefrostWhatsAppMessage(plan) {
+  if (!plan || !Array.isArray(plan.items) || !plan.items.length) {
+    return `❄️ *MesaViva · Congelador*\nMañana (${plan?.tomorrowLabel || 'mañana'}) no hace falta sacar nada del congelador.`;
+  }
+
+  const pending = plan.items.filter((i) => !i.done);
+  const list = pending.length > 0 ? pending : plan.items;
+  const weekSuffix = plan.crossesWeek && plan.tomorrowWeekLabel ? ` · ${plan.tomorrowWeekLabel}` : '';
+  const header =
+    pending.length > 0
+      ? `❄️ *Sacar hoy del congelador para mañana (${plan.tomorrowLabel}${weekSuffix}):*`
+      : `✅ *Descongelación para mañana (${plan.tomorrowLabel}${weekSuffix}) ya sacada:*`;
+
+  const lines = list.map(
+    (i) => `• *${i.name}*${i.qty ? ` (${i.qty})` : ''} — ${i.slotLabel}: ${i.mealName}`
+  );
+  return `${header}\n${lines.join('\n')}`;
+}
+
+/**
+ * Construye el enlace directo a WhatsApp (`wa.me`) con el mensaje listo para enviar.
+ * Si se configura un teléfono (ej. móvil de la pareja), abre directamente ese chat;
+ * si se deja vacío, WhatsApp permite elegir el contacto o grupo familiar.
+ */
+export function buildDefrostWhatsAppUrl(plan, rawPhone = '') {
+  const text = buildDefrostWhatsAppMessage(plan);
+  let digits = String(rawPhone || '').replace(/[^\d]/g, '');
+  if (digits.startsWith('00')) digits = digits.slice(2);
+  // Si es un móvil español de 9 dígitos sin prefijo, añadir 34 automáticamente
+  if (digits.length === 9 && /^[6789]/.test(digits)) {
+    digits = `34${digits}`;
+  }
+  const encoded = encodeURIComponent(text);
+  return digits ? `https://wa.me/${digits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+}

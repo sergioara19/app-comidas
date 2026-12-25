@@ -294,6 +294,7 @@ export function createSeedState() {
     settings: {
       defrostTime: '20:00',
       defrostNotificationsEnabled: false,
+      defrostWhatsAppPhone: '',
       shoppingDays: ['lunes', 'jueves'],
       familySize: 4,
       listonicIncludeQuantities: true,

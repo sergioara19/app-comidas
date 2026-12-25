@@ -9,7 +9,12 @@ import {
   getWeekDateRangeLabel,
   getWeekMenu,
 } from '../../domain/constants.js';
-import { dayHasFrozenIngredients, getTomorrowDefrostPlan, sendDefrostNotification } from '../../domain/defrostEngine.js';
+import {
+  buildDefrostWhatsAppUrl,
+  dayHasFrozenIngredients,
+  getTomorrowDefrostPlan,
+  sendDefrostNotification,
+} from '../../domain/defrostEngine.js';
 import { IMPORT_TEMPLATES, parseImportedMenu } from '../../domain/importParser.js';
 import {
   DESSERT_PRESETS,
@@ -223,6 +228,12 @@ function renderDefrostBanner(plan, settings) {
     `;
   }
 
+  const waUrl = buildDefrostWhatsAppUrl(plan, settings.defrostWhatsAppPhone);
+  const tomorrowTag =
+    plan.crossesWeek && plan.tomorrowWeekLabel
+      ? `${plan.tomorrowLabel} · ${plan.tomorrowWeekLabel}`
+      : plan.tomorrowLabel;
+
   return `
     <section class="defrost-banner ${plan.allDone ? 'defrost-banner--done' : ''}" aria-label="Aviso de descongelación">
       <div class="defrost-head">
@@ -233,8 +244,8 @@ function renderDefrostBanner(plan, settings) {
           <p class="defrost-sub">
             ${
               plan.allDone
-                ? `Los ingredientes de mañana (${escapeHtml(plan.tomorrowLabel)}) ya están descongelándose.`
-                : `Para el menú de mañana (${escapeHtml(plan.tomorrowLabel)}) tienes ${plan.pendingCount} ${
+                ? `Los ingredientes de mañana (${escapeHtml(tomorrowTag)}) ya están descongelándose.`
+                : `Para el menú de mañana (${escapeHtml(tomorrowTag)}) tienes ${plan.pendingCount} ${
                     plan.pendingCount === 1 ? 'ingrediente pendiente' : 'ingredientes pendientes'
                   }:`
             }
@@ -273,9 +284,21 @@ function renderDefrostBanner(plan, settings) {
           .join('')}
       </div>
 
-      <div class="defrost-foot">
-        <span>Aviso automático diario a las <strong>${escapeHtml(settings.defrostTime || '20:00')} h</strong></span>
-        <button type="button" class="btn btn--xs btn--soft" data-action="open-defrost-settings">Configurar hora</button>
+      <div class="defrost-foot" style="flex-wrap:wrap; gap:6px;">
+        <span>Aviso diario: <strong>${escapeHtml(settings.defrostTime || '20:00')} h</strong></span>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <a
+            href="${escapeHtml(waUrl)}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn--xs btn--soft-ok"
+            data-action="whatsapp-defrost"
+            style="text-decoration:none;"
+          >
+            💬 WhatsApp
+          </a>
+          <button type="button" class="btn btn--xs btn--soft" data-action="open-defrost-settings">⚙️ Hora</button>
+        </div>
       </div>
     </section>
   `;

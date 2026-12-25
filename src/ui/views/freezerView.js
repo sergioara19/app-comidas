@@ -1,5 +1,5 @@
 import { DAYS, MEAL_SLOTS, getTomorrowDayId } from '../../domain/constants.js';
-import { getTomorrowDefrostPlan } from '../../domain/defrostEngine.js';
+import { buildDefrostWhatsAppUrl, getTomorrowDefrostPlan } from '../../domain/defrostEngine.js';
 import { getAllMealIngredients } from '../../domain/mealModel.js';
 import { ingredientsMatch, stripAccents } from '../../domain/normalizer.js';
 import { escapeHtml } from '../uiHelpers.js';
@@ -49,6 +49,7 @@ export function renderFreezerView(container, { store, uiState }) {
       return a.name.localeCompare(b.name, 'es');
     });
 
+  const defrostWaUrl = buildDefrostWhatsAppUrl(defrostPlan, state.settings.defrostWhatsAppPhone);
   const defrostBoxHtml = defrostPlan.items.length
     ? `
       <section class="defrost-banner ${defrostPlan.allDone ? 'defrost-banner--done' : ''}">
@@ -61,6 +62,15 @@ export function renderFreezerView(container, { store, uiState }) {
               ${allFrozen.length} productos en congelador · ${availableCount} disponibles${lowOrOutCount ? ` · ${lowOrOutCount} bajo/agotado` : ''}
             </p>
           </div>
+          <a
+            href="${escapeHtml(defrostWaUrl)}"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn--xs btn--soft-ok"
+            style="text-decoration:none; flex-shrink:0;"
+          >
+            💬 WhatsApp
+          </a>
         </div>
         <div class="defrost-list">
           ${defrostPlan.items
