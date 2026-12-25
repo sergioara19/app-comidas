@@ -995,6 +995,21 @@ class AppStore {
     this._emit(['history']);
   }
 
+  /**
+   * Elimina un único producto concreto del Historial de compras (sin borrar el resto de la lista).
+   */
+  removeProductFromPurchaseHistory(productKey = '') {
+    const norm = normalizeName(productKey);
+    if (!norm || !Array.isArray(this.state.purchaseHistory)) return;
+    this.state.purchaseHistory = this.state.purchaseHistory
+      .map((entry) => ({
+        ...entry,
+        items: (entry.items || []).filter((it) => normalizeName(it.name) !== norm),
+      }))
+      .filter((entry) => entry.items.length > 0);
+    this._emit(['history']);
+  }
+
   // -------------------- RECETAS PROPIAS (GUARDADAS DE LA WEB) --------------------
 
   addCustomRecipe(recipe) {

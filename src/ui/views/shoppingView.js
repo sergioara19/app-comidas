@@ -39,20 +39,34 @@ function formatDateEs(dateKey = '') {
   }
 }
 
-function getFrequentBoughtItems(history = []) {
-  const counts = new Map();
+function buildConsolidatedHistoryProducts(history = []) {
+  const map = new Map();
   history.forEach((entry) => {
     (entry.items || []).forEach((item) => {
       const key = normalizeName(item.name);
       if (!key) return;
-      const prev = counts.get(key) || { name: item.name, count: 0, location: item.location || 'nevera', qty: formatQuantity(item.qty || 1, item.unit || 'ud') };
-      prev.count += 1;
-      counts.set(key, prev);
+      const qtyLabel = formatQuantity(item.qty || 1, item.unit || 'ud');
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          name: item.name,
+          count: 1,
+          location: item.location || 'nevera',
+          qtyLabel,
+          lastDateKey: entry.dateKey || '',
+          source: entry.source || 'mesaviva',
+        });
+      } else {
+        map.get(key).count += 1;
+      }
     });
   });
-  return Array.from(counts.values())
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'es'))
-    .slice(0, 10);
+  return Array.from(map.values()).sort(
+    (a, b) =>
+      b.count - a.count ||
+      String(b.lastDateKey).localeCompare(String(a.lastDateKey)) ||
+      a.name.localeCompare(b.name, 'es')
+  );
 }
 
 export function renderShoppingView(container, { store, uiState }) {
@@ -82,7 +96,17 @@ export function renderShoppingView(container, { store, uiState }) {
   } = prediction;
   const manualItems = state.shoppingManualItems || [];
   const history = state.purchaseHistory || [];
-  const frequentItems = getFrequentBoughtItems(history);
+  const historyProducts = buildConsolidatedHistoryProducts(history);
+  const historySearch = (uiState.historySearch || '').trim();
+  const normHistorySearch = normalizeName(historySearch);
+  const filteredHistoryProducts = normHistorySearch
+    ? historyProducts.filter((p) => normalizeName(p.name).includes(normHistorySearch))
+    : historyProducts;
+
+  const pendingKeys = new Set([
+    ...autoItems.filter((i) => !i.checked).map((i) => i.key),
+    ...manualItems.filter((i) => !i.checked).map((i) => normalizeName(i.name)),
+  ]);
 
   const pendingAuto = autoItems.filter((i) => !i.checked).length;
   const pendingManual = manualItems.filter((i) => !i.checked).length;
@@ -396,10 +420,10 @@ export function renderShoppingView(container, { store, uiState }) {
       }
     </section>
 
-    <!-- Historial de compras semanales -->
-    <section class="card">
-      <div class="section-head">
-        <h2 class="section-title">🧾 Historial de compras (${history.length})</h2>
+    <!-- Historial de compras (estilo Listonic: lista individual clicable sin borrado masivo) -->
+    <section class="card" style="display:flex; flex-direction:column; gap:10px;">
+      <div class="section-head" style="margin-bottom:0;">
+        <h2 class="section-title">🧾 Historial de compras (${historyProducts.length})</h2>
         ${
           showListonicTools
             ? '<button type="button" class="btn btn--xs btn--soft-brand" data-action="open-import-listonic">+ Importar Listonic</button>'
@@ -408,84 +432,96 @@ export function renderShoppingView(container, { store, uiState }) {
       </div>
 
       ${
-        frequentItems.length
+        historyProducts.length >= 6
           ? `
-        <div style="margin-bottom:10px;">
-          <div style="font-size:12px; font-weight:700; color:var(--text-secondary); margin-bottom:6px;">
-            Tus compras habituales (toca para añadir a la lista):
-          </div>
-          <div class="chip-list">
-            ${frequentItems
-              .map(
-                (f) => `
-              <button
-                type="button"
-                class="chip chip--ok"
-                data-action="readd-frequent"
-                data-name="${escapeHtml(f.name)}"
-                data-qty="${escapeHtml(f.qty)}"
-                data-loc="${escapeHtml(f.location)}"
-              >
-                + ${escapeHtml(f.name)} <span style="opacity:0.75;">×${f.count}</span>
-              </button>
-            `
-              )
-              .join('')}
-          </div>
+        <div class="search-bar" style="min-height:38px;">
+          <span aria-hidden="true">🔎</span>
+          <input
+            type="search"
+            id="history-search-input"
+            placeholder="Buscar en tu historial..."
+            value="${escapeHtml(historySearch)}"
+          />
         </div>
       `
           : ''
       }
 
       ${
-        history.length
+        historyProducts.length
           ? `
-        <div style="display:flex; flex-direction:column; gap:8px;">
-          ${history
-            .slice(0, 12)
-            .map(
-              (entry, entryIdx) => `
-            <details class="card card--soft" style="padding:10px 11px;" ${entryIdx === 0 ? 'open' : ''}>
-              <summary style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:8px; list-style:none;">
-                <div>
-                  <strong style="font-size:13.5px; text-transform:capitalize;">${escapeHtml(formatDateEs(entry.dateKey))}</strong>
-                  <span style="font-size:12px; color:var(--text-secondary);"> · ${(entry.items || []).length} productos</span>
-                </div>
-                <div style="display:flex; align-items:center; gap:6px;">
-                  <span class="chip ${entry.source === 'listonic' || entry.source === 'scan' || entry.source === 'photo' ? 'chip--ok' : 'chip--brand'}" style="font-size:10.5px; padding:2px 7px;">
-                    ${
-                      entry.source === 'listonic'
-                        ? '📲 Listonic'
-                        : entry.source === 'scan'
-                        ? '📊 Escáner'
-                        : entry.source === 'photo'
-                        ? '📷 Foto IA'
-                        : '🛒 MesaViva'
-                    }
+        <p style="margin:0; font-size:12px; color:var(--text-secondary);">
+          Toca cualquier producto para añadirlo a tu <strong>lista de la compra</strong>. Borra productos de uno en uno con <strong>✕</strong>.
+        </p>
+        ${
+          filteredHistoryProducts.length
+            ? `
+          <div class="stock-list">
+            ${filteredHistoryProducts
+              .map((item) => {
+                const inList = pendingKeys.has(item.key);
+                return `
+              <div class="shop-item" style="padding:9px 10px; align-items:center;">
+                <button
+                  type="button"
+                  data-action="readd-frequent"
+                  data-key="${escapeHtml(item.key)}"
+                  data-name="${escapeHtml(item.name)}"
+                  data-qty="${escapeHtml(item.qtyLabel)}"
+                  data-loc="${escapeHtml(item.location)}"
+                  style="flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:10px; text-align:left; background:none; border:none; padding:0; cursor:pointer;"
+                  title="Tocar para añadir a tu lista de la compra"
+                >
+                  <span
+                    class="check-circle ${inList ? 'is-checked' : ''}"
+                    style="border-radius:50%; ${
+                      inList
+                        ? ''
+                        : 'border-color:var(--brand); color:var(--brand); font-weight:800; font-size:15px;'
+                    }"
+                    aria-hidden="true"
+                  >
+                    ${inList ? '✓' : '+'}
                   </span>
-                  <button type="button" class="icon-btn icon-btn--sm" data-action="delete-history" data-id="${entry.id}" title="Borrar registro" aria-label="Borrar registro">✕</button>
-                </div>
-              </summary>
-              <div class="chip-list" style="margin-top:8px;">
-                ${(entry.items || [])
-                  .map(
-                    (it) => `
-                  <span class="chip" style="font-size:11.5px;">
-                    ${LOC_ICON[it.location] || '🧊'} ${escapeHtml(it.name)} (${escapeHtml(formatQuantity(it.qty || 1, it.unit || 'ud'))})
-                  </span>
-                `
-                  )
-                  .join('')}
+                  <div class="shop-item__body">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                      <span class="shop-item__name" style="font-size:14px;">${escapeHtml(item.name)}</span>
+                      <span class="chip ${inList ? 'chip--ok' : ''}" style="font-size:11px; padding:1px 7px; flex-shrink:0;">
+                        ${inList ? '✓ En lista' : escapeHtml(item.qtyLabel)}
+                      </span>
+                    </div>
+                    <div class="shop-item__reason">
+                      ${LOC_ICON[item.location] || '🧊'} ${LOC_LABEL[item.location] || 'Nevera'} · ${escapeHtml(
+                  item.qtyLabel
+                )}${item.count > 1 ? ` · ×${item.count}` : ''}${
+                  item.lastDateKey ? ` · ${escapeHtml(formatDateEs(item.lastDateKey))}` : ''
+                }
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn icon-btn--sm"
+                  data-action="delete-history-item"
+                  data-key="${escapeHtml(item.key)}"
+                  data-name="${escapeHtml(item.name)}"
+                  title="Quitar ${escapeHtml(item.name)} del historial"
+                  aria-label="Quitar ${escapeHtml(item.name)} del historial"
+                >
+                  ✕
+                </button>
               </div>
-            </details>
-          `
-            )
-            .join('')}
-        </div>
+            `;
+              })
+              .join('')}
+          </div>
+        `
+            : `<p style="margin:0; font-size:12.5px; color:var(--text-muted); text-align:center;">Sin resultados para "${escapeHtml(historySearch)}".</p>`
+        }
       `
           : `
         <p style="margin:0; font-size:12.5px; color:var(--text-secondary); line-height:1.45;">
-          Aún no hay compras guardadas. Al volver del súper, pega o comparte aquí tu lista de <strong>Listonic</strong> para actualizar tu stock y llevar el historial semanal.
+          Aún no hay productos en tu historial. Cuando guardes una compra, escanees productos o importes de <strong>Listonic</strong>, aparecerán aquí en lista para añadirlos con un toque.
         </p>
       `
       }
@@ -507,6 +543,20 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
   if (autoRestockToggle) {
     autoRestockToggle.addEventListener('change', (e) => {
       store.updateSettings({ autoRestockLowInventory: e.target.checked });
+    });
+  }
+
+  const historySearchInput = container.querySelector('#history-search-input');
+  if (historySearchInput) {
+    historySearchInput.addEventListener('input', (e) => {
+      uiState.historySearch = e.target.value;
+      const pos = e.target.selectionStart;
+      uiState.rerender();
+      const refreshed = document.getElementById('history-search-input');
+      if (refreshed) {
+        refreshed.focus();
+        if (typeof pos === 'number') refreshed.setSelectionRange(pos, pos);
+      }
     });
   }
 
@@ -647,16 +697,22 @@ function bindShoppingEvents(container, { store, uiState, autoItems, listonicText
     }
 
     if (action === 'readd-frequent') {
+      const key = btn.dataset.key || normalizeName(btn.dataset.name);
+      const alreadyInAuto = autoItems.some((i) => i.key === key && !i.checked);
+      if (alreadyInAuto) {
+        showToast(`"${btn.dataset.name}" ya está pendiente en tu lista de la compra`, 'default');
+        return;
+      }
       store.addManualShoppingItem(btn.dataset.name, btn.dataset.qty || '1 ud', btn.dataset.loc || 'nevera');
-      showToast(`"${btn.dataset.name}" añadido a la lista de compra`, 'ok');
+      showToast(`"${btn.dataset.name}" añadido a tu lista de la compra`, 'ok');
       return;
     }
 
-    if (action === 'delete-history') {
+    if (action === 'delete-history-item') {
       e.preventDefault();
       e.stopPropagation();
-      store.deletePurchaseHistoryEntry(btn.dataset.id);
-      showToast('Registro eliminado del historial');
+      store.removeProductFromPurchaseHistory(btn.dataset.key || btn.dataset.name);
+      showToast(`"${btn.dataset.name}" quitado del historial`);
     }
   });
 }
