@@ -21,6 +21,7 @@ import {
   packCourseDishes,
   packDinnerStructure,
 } from '../domain/mealModel.js';
+import { inferLocationFromText } from '../domain/listonicImporter.js';
 import { convertToBaseUnit, findBestStockMatch, normalizeName, parseQuantityText } from '../domain/normalizer.js';
 import { syncAdapter } from '../services/syncAdapter.js';
 
@@ -566,6 +567,11 @@ class AppStore {
     this._emit(['daily']);
   }
 
+  markDefrostWhatsAppSent(dateKey = getLocalDateKey()) {
+    this.state.lastDefrostWaSentDate = dateKey;
+    this._emit(['daily']);
+  }
+
   // -------------------- INVENTARIO --------------------
 
   computeStatusFromQty(qty, lowThreshold = 1) {
@@ -709,24 +715,41 @@ class AppStore {
     this._emit(['settings']);
   }
 
-  addManualShoppingItem(name, qty = '1 ud', location = 'nevera') {
-    const trimmed = name.trim();
-    if (!trimmed) return;
+  addManualShoppingItem(name, qty = '1 ud', location = null, { recordInHistory = true } = {}) {
+    const trimmed = String(name || '').trim();
+    if (!trimmed) return { addedToHistory: false };
     const norm = normalizeName(trimmed);
+    const stockMatch = findBestStockMatch(trimmed, this.state.inventory);
+    const resolvedLocation =
+      location || (stockMatch ? stockMatch.location : inferLocationFromText(trimmed, 'nevera'));
+    const cleanQty = String(qty || '').trim();
+
     const exists = this.state.shoppingManualItems.find((i) => normalizeName(i.name) === norm);
     if (exists) {
       exists.checked = false;
-      if (qty) exists.qty = qty;
+      if (cleanQty) exists.qty = cleanQty;
+      if (location) exists.location = resolvedLocation;
     } else {
       this.state.shoppingManualItems.unshift({
         id: createId('shop'),
         name: trimmed,
-        qty: (qty || '').trim(),
+        qty: cleanQty,
         checked: false,
-        location,
+        location: resolvedLocation,
       });
     }
-    this._emit(['shopping']);
+
+    let addedToHistory = false;
+    if (recordInHistory) {
+      addedToHistory = this._ensureProductInPurchaseHistory(
+        trimmed,
+        cleanQty || '1 ud',
+        resolvedLocation
+      );
+    }
+
+    this._emit(addedToHistory ? ['shopping', 'history'] : ['shopping']);
+    return { addedToHistory };
   }
 
   toggleManualShoppingItem(id) {
@@ -988,6 +1011,48 @@ class AppStore {
     if (this.state.purchaseHistory.length > 60) {
       this.state.purchaseHistory = this.state.purchaseHistory.slice(0, 60);
     }
+  }
+
+  /**
+   * Añade un producto al Historial de compras SOLO si aún no existe en él
+   * (sin duplicar ni desplazar compras anteriores del límite de historial).
+   */
+  _ensureProductInPurchaseHistory(name, qtyText = '1 ud', location = 'nevera') {
+    const trimmed = String(name || '').trim();
+    const norm = normalizeName(trimmed);
+    if (!norm) return false;
+
+    if (!Array.isArray(this.state.purchaseHistory)) {
+      this.state.purchaseHistory = [];
+    }
+
+    const alreadyExists = this.state.purchaseHistory.some((entry) =>
+      (entry.items || []).some((it) => normalizeName(it.name) === norm)
+    );
+    if (alreadyExists) return false;
+
+    const parsed = parseQuantityText(qtyText || '1 ud');
+    const itemRecord = {
+      name: trimmed,
+      qty: Math.max(0.1, Number(parsed.num) || 1),
+      unit: (parsed.unit || 'ud').trim() || 'ud',
+      location: location || 'nevera',
+    };
+
+    let manualCatalogEntry = this.state.purchaseHistory.find((e) => e.source === 'manual');
+    if (!manualCatalogEntry) {
+      manualCatalogEntry = {
+        id: 'buy_manual_catalog',
+        dateKey: getLocalDateKey(),
+        createdAt: new Date().toISOString(),
+        source: 'manual',
+        items: [],
+      };
+      this.state.purchaseHistory.push(manualCatalogEntry);
+    }
+    manualCatalogEntry.dateKey = getLocalDateKey();
+    manualCatalogEntry.items.push(itemRecord);
+    return true;
   }
 
   deletePurchaseHistoryEntry(id) {

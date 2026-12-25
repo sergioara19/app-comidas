@@ -8,7 +8,7 @@ const SECTION_KEYS = {
   menu: ['menu', 'monthlyMenus'],
   inventory: ['inventory', 'barcodeCatalog'],
   shopping: ['shoppingManualItems', 'shoppingCheckedAuto', 'shoppingDismissedAuto'],
-  daily: ['defrostDoneByDate', 'lastDefrostNotifiedDate', 'cookedLog'],
+  daily: ['defrostDoneByDate', 'lastDefrostNotifiedDate', 'lastDefrostWaSentDate', 'cookedLog'],
   history: ['purchaseHistory'],
   recipes: ['customRecipes'],
   settings: ['settings'],

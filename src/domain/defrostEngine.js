@@ -12,6 +12,7 @@ import {
   getWeekMenu,
 } from './constants.js';
 import { getAllMealIngredients } from './mealModel.js';
+import { sendDefrostWhatsAppAuto } from '../services/whatsappAlertService.js';
 
 /**
  * Revisa el menú del día siguiente (1º, 2º, Postre de Comida y Cena) en la semana en curso
@@ -146,25 +147,47 @@ export async function sendDefrostNotification(plan, { isTest = false } = {}) {
 
 export async function checkScheduledDefrostAlert(store, now = new Date()) {
   const state = store.getState();
-  if (!state.settings.defrostNotificationsEnabled) return false;
-  if (!('Notification' in window) || Notification.permission !== 'granted') return false;
-
   const plan = getTomorrowDefrostPlan(state, now);
   if (plan.pendingCount === 0) return false;
-  if (state.lastDefrostNotifiedDate === plan.dateKey) return false;
 
   const [hh, mm] = String(state.settings.defrostTime || '20:00').split(':').map(Number);
   const targetMinutes = (Number.isFinite(hh) ? hh : 20) * 60 + (Number.isFinite(mm) ? mm : 0);
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  if (nowMinutes < targetMinutes) return false;
 
-  if (nowMinutes >= targetMinutes) {
+  let triggered = false;
+
+  // 1. WhatsApp automático (CallMeBot) cuando la app está abierta a partir de la hora configurada
+  const hasCallMeBot = Boolean(
+    state.settings.defrostCallMeBotEnabled &&
+      state.settings.defrostWhatsAppPhone &&
+      state.settings.defrostCallMeBotApiKey
+  );
+  if (hasCallMeBot && state.lastDefrostWaSentDate !== plan.dateKey) {
+    const waRes = await sendDefrostWhatsAppAuto(buildDefrostWhatsAppMessage(plan), state.settings, {
+      isTest: false,
+    });
+    if (waRes.ok) {
+      store.markDefrostWhatsAppSent(plan.dateKey);
+      triggered = true;
+    }
+  }
+
+  // 2. Notificación PWA del navegador (opcional)
+  if (
+    state.settings.defrostNotificationsEnabled &&
+    'Notification' in window &&
+    Notification.permission === 'granted' &&
+    state.lastDefrostNotifiedDate !== plan.dateKey
+  ) {
     const res = await sendDefrostNotification(plan, { isTest: false });
     if (res.ok) {
       store.markDefrostNotified(plan.dateKey);
-      return true;
+      triggered = true;
     }
   }
-  return false;
+
+  return triggered;
 }
 
 export function getDayFrozenSummary(menu) {

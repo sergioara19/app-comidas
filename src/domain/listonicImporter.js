@@ -41,7 +41,7 @@ const IGNORE_LINE_PATTERNS = [
 const BOUGHT_SECTION_RE = /^(?:comprad[oa]s?|en el carrito|tachad[oa]s?|ya comprad[oa]s?|completad[oa]s?|bought|checked|in cart|purchased)\s*:?$/i;
 const PENDING_SECTION_RE = /^(?:por comprar|pendientes?|falta|faltantes?|para comprar|to buy|needed)\s*:?$/i;
 
-function inferLocationFromText(text, fallback = 'nevera') {
+export function inferLocationFromText(text, fallback = 'nevera') {
   const clean = stripAccents(text).toLowerCase();
   for (const rule of KEYWORD_TO_LOCATION) {
     if (rule.pattern.test(clean)) return rule.location;

@@ -1,5 +1,6 @@
 import { getTodayDayId } from './domain/constants.js';
 import { checkScheduledDefrostAlert, getTomorrowDefrostPlan } from './domain/defrostEngine.js';
+import { normalizeName } from './domain/normalizer.js';
 import { computePredictiveShoppingList } from './domain/shoppingEngine.js';
 import { syncAdapter } from './services/syncAdapter.js';
 import { store } from './state/store.js';
@@ -101,9 +102,12 @@ function updateHeaderAndBadges() {
     new Date(),
     uiState.selectedWeekIndex
   );
+  const manualItems = state.shoppingManualItems || [];
+  const manualKeySet = new Set(manualItems.map((m) => normalizeName(m.name)));
+  const visibleAutoItems = pred.autoItems.filter((a) => !manualKeySet.has(a.key));
   const pendingShop =
-    pred.autoItems.filter((i) => !i.checked).length +
-    (state.shoppingManualItems || []).filter((i) => !i.checked).length;
+    visibleAutoItems.filter((i) => !i.checked).length +
+    manualItems.filter((i) => !i.checked).length;
   const compraBadge = document.getElementById('badge-compra-count');
   if (compraBadge) {
     compraBadge.hidden = pendingShop === 0;

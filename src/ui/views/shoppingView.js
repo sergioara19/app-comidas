@@ -92,14 +92,48 @@ export function renderShoppingView(container, { store, uiState }) {
     coveredOkCount,
   } = prediction;
   const manualItems = state.shoppingManualItems || [];
+  const manualKeySet = new Set(manualItems.map((m) => normalizeName(m.name)));
+  const visibleAutoItems = autoItems.filter((a) => !manualKeySet.has(a.key));
+  const visibleMenuAutoItems = menuAutoItems.filter((a) => !manualKeySet.has(a.key));
+  const visibleRestockAutoItems = restockAutoItems.filter((a) => !manualKeySet.has(a.key));
   const history = state.purchaseHistory || [];
   const historyProducts = buildConsolidatedHistoryProducts(history);
   const historySearchRaw = uiState.historySearch || '';
 
   const pendingKeys = new Set([
-    ...autoItems.filter((i) => !i.checked).map((i) => i.key),
+    ...visibleAutoItems.filter((i) => !i.checked).map((i) => i.key),
     ...manualItems.filter((i) => !i.checked).map((i) => normalizeName(i.name)),
   ]);
+
+  // Lista única unificada (Anotados + Faltantes del menú + Reposición stock bajo)
+  // Orden: pendientes arriba (manuales -> menú -> reposición) y ya tachados al final
+  const unifiedItems = [
+    ...manualItems.map((item, idx) => ({
+      kind: 'manual',
+      orderGroup: 0,
+      orderIdx: idx,
+      checked: Boolean(item.checked),
+      item,
+    })),
+    ...visibleMenuAutoItems.map((item, idx) => ({
+      kind: 'menu',
+      orderGroup: 1,
+      orderIdx: idx,
+      checked: Boolean(item.checked),
+      item,
+    })),
+    ...visibleRestockAutoItems.map((item, idx) => ({
+      kind: 'restock',
+      orderGroup: 2,
+      orderIdx: idx,
+      checked: Boolean(item.checked),
+      item,
+    })),
+  ].sort((a, b) => {
+    if (a.checked !== b.checked) return a.checked ? 1 : -1;
+    if (a.orderGroup !== b.orderGroup) return a.orderGroup - b.orderGroup;
+    return a.orderIdx - b.orderIdx;
+  });
 
   const renderHistoryListHtml = (rawQuery) => {
     const tokens = normalizeName(rawQuery.trim()).split(' ').filter(Boolean);
@@ -177,14 +211,14 @@ export function renderShoppingView(container, { store, uiState }) {
     `;
   };
 
-  const pendingAuto = autoItems.filter((i) => !i.checked).length;
+  const pendingAuto = visibleAutoItems.filter((i) => !i.checked).length;
   const pendingManual = manualItems.filter((i) => !i.checked).length;
   const totalPending = pendingAuto + pendingManual;
   const totalChecked =
-    autoItems.filter((i) => i.checked).length + manualItems.filter((i) => i.checked).length;
+    visibleAutoItems.filter((i) => i.checked).length + manualItems.filter((i) => i.checked).length;
 
-  const listonicText = buildListonicText(autoItems, manualItems, includeQty);
-  const listonicAssistantText = buildListonicAssistantText(autoItems, manualItems, includeQty);
+  const listonicText = buildListonicText(visibleAutoItems, manualItems, includeQty);
+  const listonicAssistantText = buildListonicAssistantText(visibleAutoItems, manualItems, includeQty);
 
   container.innerHTML = `
     <!-- Añadir producto rápido o escanear código/foto (siempre arriba) -->
@@ -270,7 +304,7 @@ export function renderShoppingView(container, { store, uiState }) {
       </div>
 
       <div style="font-size:12px; color:var(--text-secondary);">
-        <strong>${escapeHtml(weekLabel)}</strong> · Cubre <strong>${escapeHtml(activeCycle.coveredDaysFullLabel)}</strong> · ${menuAutoItems.length} del menú · ${restockAutoItems.length} de reposición (${coveredOkCount} ya cubiertos).
+        <strong>${escapeHtml(weekLabel)}</strong> · Cubre <strong>${escapeHtml(activeCycle.coveredDaysFullLabel)}</strong> (${coveredOkCount} del menú ya cubiertos en stock).
       </div>
 
       <details style="font-size:12px; color:var(--text-secondary);">
@@ -304,19 +338,33 @@ export function renderShoppingView(container, { store, uiState }) {
         : ''
     }
 
-    <!-- Productos anotados manualmente / familia -->
-    ${
-      manualItems.length
-        ? `
-      <section>
-        <div class="section-head">
-          <h2 class="section-title">✍️ Anotados (${manualItems.length})</h2>
+    <!-- Lista de la compra unificada (manuales + menú + reposición de stock bajo) -->
+    <section>
+      <div class="section-head" style="gap:8px; flex-wrap:wrap;">
+        <h2 class="section-title">🛒 Lista de la compra (${unifiedItems.length})</h2>
+        <div style="display:flex; align-items:center; gap:8px;">
+          ${
+            dismissedCount > 0
+              ? `<button type="button" class="btn btn--xs btn--soft" data-action="restore-dismissed">Restaurar (${dismissedCount})</button>`
+              : ''
+          }
+          <label
+            title="Añadir automáticamente productos con stock bajo o agotado"
+            style="display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:650; color:var(--text-secondary); cursor:pointer;"
+          >
+            <input type="checkbox" id="chk-auto-restock-low" ${autoRestockLow ? 'checked' : ''} style="accent-color:var(--ok);" />
+            Stock bajo
+          </label>
         </div>
+      </div>
 
-        <div class="stock-list">
-          ${manualItems
-            .map(
-              (item) => `
+      <div class="stock-list">
+        ${
+          unifiedItems.length
+            ? unifiedItems
+                .map(({ kind, item }) => {
+                  if (kind === 'manual') {
+                    return `
             <div class="shop-item ${item.checked ? 'is-checked' : ''}" style="align-items:center;">
               <button
                 type="button"
@@ -359,95 +407,47 @@ export function renderShoppingView(container, { store, uiState }) {
                 ✕
               </button>
             </div>
-          `
-            )
-            .join('')}
-        </div>
-      </section>
-    `
-        : ''
-    }
+          `;
+                  }
 
-    <!-- Lista automática predictiva del menú -->
-    <section>
-      <div class="section-head">
-        <h2 class="section-title">🤖 Faltantes del menú (${menuAutoItems.length})</h2>
-        ${
-          dismissedCount > 0
-            ? `<button type="button" class="btn btn--xs btn--soft" data-action="restore-dismissed">Restaurar ${dismissedCount} oculto${dismissedCount > 1 ? 's' : ''}</button>`
-            : ''
-        }
-      </div>
-
-      <div class="stock-list">
-        ${
-          menuAutoItems.length
-            ? menuAutoItems
-                .map(
-                  (item) => `
-              <div class="shop-item ${item.checked ? 'is-checked' : ''}">
-                <button
-                  type="button"
-                  class="check-circle ${item.checked ? 'is-checked' : ''}"
-                  data-action="toggle-auto"
-                  data-key="${escapeHtml(item.key)}"
-                  aria-label="Marcar ${escapeHtml(item.name)}"
-                >
-                  ${item.checked ? '✓' : ''}
-                </button>
-                <div class="shop-item__body">
-                  <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
-                    <span class="shop-item__name">${escapeHtml(item.name)}</span>
-                    <span class="chip ${item.severity === 'missing' ? 'chip--danger' : 'chip--warn'}" style="font-size:11px; padding:2px 8px;">
-                      ${escapeHtml(item.qtyLabel)}
-                    </span>
-                  </div>
-                  <div class="shop-item__reason">
-                    <strong>${escapeHtml(item.reason)}</strong> · Para ${escapeHtml(item.mealContext)}
-                  </div>
+                  if (kind === 'menu') {
+                    return `
+            <div class="shop-item ${item.checked ? 'is-checked' : ''}">
+              <button
+                type="button"
+                class="check-circle ${item.checked ? 'is-checked' : ''}"
+                data-action="toggle-auto"
+                data-key="${escapeHtml(item.key)}"
+                aria-label="Marcar ${escapeHtml(item.name)}"
+              >
+                ${item.checked ? '✓' : ''}
+              </button>
+              <div class="shop-item__body">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:6px;">
+                  <span class="shop-item__name">${escapeHtml(item.name)}</span>
+                  <span class="chip ${item.severity === 'missing' ? 'chip--danger' : 'chip--warn'}" style="font-size:11px; padding:2px 8px;">
+                    ${escapeHtml(item.qtyLabel)}
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  class="icon-btn icon-btn--sm"
-                  data-action="dismiss-auto"
-                  data-key="${escapeHtml(item.key)}"
-                  title="Ocultar de esta lista"
-                  aria-label="Ocultar"
-                >
-                  ✕
-                </button>
+                <div class="shop-item__reason">
+                  📅 <strong>Menú</strong> · ${escapeHtml(item.reason)} · ${escapeHtml(item.mealContext)}
+                </div>
               </div>
-            `
-                )
-                .join('')
-            : `
-          <div class="card card--soft" style="text-align:center; padding:14px; font-size:13px; color:var(--ok);">
-            🎉 ¡Tienes cubiertos todos los ingredientes del menú de ${escapeHtml(activeCycle.coveredDaysFullLabel)}!
-          </div>
-        `
-        }
-      </div>
-    </section>
+              <button
+                type="button"
+                class="icon-btn icon-btn--sm"
+                data-action="dismiss-auto"
+                data-key="${escapeHtml(item.key)}"
+                title="Ocultar de esta lista"
+                aria-label="Ocultar"
+              >
+                ✕
+              </button>
+            </div>
+          `;
+                  }
 
-    <!-- Reposición automática de Despensa (incl. productos de hogar), Nevera y Congelador -->
-    <section>
-      <div class="section-head">
-        <h2 class="section-title">📦 Reposición stock bajo / agotado (${restockAutoItems.length})</h2>
-        <label style="display:inline-flex; align-items:center; gap:5px; font-size:12px; font-weight:650; color:var(--text-secondary); cursor:pointer;">
-          <input type="checkbox" id="chk-auto-restock-low" ${autoRestockLow ? 'checked' : ''} style="accent-color:var(--ok);" />
-          Auto
-        </label>
-      </div>
-
-      ${
-        !autoRestockLow
-          ? '<p class="helper-note" style="margin:0;">Reposición automática desactivada. Actívala para añadir aquí cualquier producto de Despensa, Nevera o Congelador en estado <strong>Poco</strong> o <strong>Agotado</strong>.</p>'
-          : restockAutoItems.length
-          ? `
-        <div class="stock-list">
-          ${restockAutoItems
-            .map(
-              (item) => `
+                  return `
             <div class="shop-item ${item.checked ? 'is-checked' : ''}">
               <button
                 type="button"
@@ -466,7 +466,7 @@ export function renderShoppingView(container, { store, uiState }) {
                   </span>
                 </div>
                 <div class="shop-item__reason">
-                  <strong>${escapeHtml(item.reason)}</strong> · Reponer para la próxima compra
+                  📦 <strong>${escapeHtml(item.reason)}</strong> · Reponer stock
                 </div>
               </div>
               <button
@@ -480,13 +480,16 @@ export function renderShoppingView(container, { store, uiState }) {
                 ✕
               </button>
             </div>
-          `
-            )
-            .join('')}
-        </div>
-      `
-          : '<div class="card card--soft" style="text-align:center; padding:13px; font-size:12.5px; color:var(--text-secondary);">✅ No hay otros productos en Poco o Agotado en Despensa, Nevera o Congelador.</div>'
-      }
+          `;
+                })
+                .join('')
+            : `
+          <div class="card card--soft" style="text-align:center; padding:16px; font-size:13px; color:var(--ok);">
+            🎉 ¡Lista vacía! Tienes cubierto el menú de ${escapeHtml(activeCycle.coveredDaysFullLabel)} y no hay productos pendientes.
+          </div>
+        `
+        }
+      </div>
     </section>
 
     <!-- Historial de compras (estilo Listonic: lista individual clicable sin borrado masivo) -->
@@ -536,7 +539,7 @@ export function renderShoppingView(container, { store, uiState }) {
   bindShoppingEvents(container, {
     store,
     uiState,
-    autoItems,
+    autoItems: visibleAutoItems,
     listonicText,
     listonicAssistantText,
     activeCycle,
@@ -577,9 +580,17 @@ function bindShoppingEvents(
       e.preventDefault();
       const nameInput = container.querySelector('#manual-shop-name');
       const qtyInput = container.querySelector('#manual-shop-qty');
-      if (!nameInput.value.trim()) return;
-      store.addManualShoppingItem(nameInput.value.trim(), qtyInput.value.trim());
-      showToast(`Añadido a la compra: ${nameInput.value.trim()}`, 'ok');
+      const itemName = nameInput.value.trim();
+      if (!itemName) return;
+      const res = store.addManualShoppingItem(itemName, qtyInput.value.trim(), null, {
+        recordInHistory: true,
+      });
+      showToast(
+        res.addedToHistory
+          ? `Añadido a la compra y al historial: ${itemName}`
+          : `Añadido a la compra: ${itemName}`,
+        'ok'
+      );
     });
   }
 
@@ -714,7 +725,12 @@ function bindShoppingEvents(
         showToast(`"${btn.dataset.name}" ya está pendiente en tu lista de la compra`, 'default');
         return;
       }
-      store.addManualShoppingItem(btn.dataset.name, btn.dataset.qty || '1 ud', btn.dataset.loc || 'nevera');
+      store.addManualShoppingItem(
+        btn.dataset.name,
+        btn.dataset.qty || '1 ud',
+        btn.dataset.loc || 'nevera',
+        { recordInHistory: false }
+      );
       showToast(`"${btn.dataset.name}" añadido a tu lista de la compra`, 'ok');
       return;
     }
@@ -738,12 +754,14 @@ export function openListonicHubSheet(store, uiState = {}) {
     const includeQty = state.settings.listonicIncludeQuantities !== false;
     const pred = computePredictiveShoppingList(state, uiState.selectedShopCycleDayId);
     const manualItems = state.shoppingManualItems || [];
+    const manualKeySet = new Set(manualItems.map((m) => normalizeName(m.name)));
+    const visibleAuto = pred.autoItems.filter((a) => !manualKeySet.has(a.key));
     const totalPending =
-      pred.autoItems.filter((i) => !i.checked).length +
+      visibleAuto.filter((i) => !i.checked).length +
       manualItems.filter((i) => !i.checked).length;
 
-    const listonicText = buildListonicText(pred.autoItems, manualItems, includeQty);
-    const listonicAssistantText = buildListonicAssistantText(pred.autoItems, manualItems, includeQty);
+    const listonicText = buildListonicText(visibleAuto, manualItems, includeQty);
+    const listonicAssistantText = buildListonicAssistantText(visibleAuto, manualItems, includeQty);
 
     body.innerHTML = `
       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">

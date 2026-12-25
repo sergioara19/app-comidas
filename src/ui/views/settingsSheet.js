@@ -1,7 +1,18 @@
 import { getLocalDateKey } from '../../domain/constants.js';
-import { getTomorrowDefrostPlan, sendDefrostNotification } from '../../domain/defrostEngine.js';
+import {
+  buildDefrostWhatsAppMessage,
+  getTomorrowDefrostPlan,
+  sendDefrostNotification,
+} from '../../domain/defrostEngine.js';
+import { copyToClipboard } from '../../domain/shoppingEngine.js';
 import { getGeminiApiKey, isGeminiConfigured, setGeminiApiKey } from '../../services/productScanService.js';
 import { syncAdapter } from '../../services/syncAdapter.js';
+import {
+  CALLMEBOT_ACTIVATE_PHRASE,
+  CALLMEBOT_DOCS_URL,
+  buildGoogleAppsScriptCode,
+  sendDefrostWhatsAppAuto,
+} from '../../services/whatsappAlertService.js';
 import { escapeHtml, openSheet, showToast } from '../uiHelpers.js';
 import { openListonicHubSheet } from './shoppingView.js';
 
@@ -141,11 +152,25 @@ export function openSettingsSheet({ store, uiState = {}, deferredInstallPrompt, 
         </button>
       </section>
 
-      <!-- Alertas de descongelación -->
-      <section class="card card--soft" style="display:flex; flex-direction:column; gap:10px;">
-        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+      <!-- Alertas de descongelación (WhatsApp automático + notificaciones opcionales) -->
+      <section class="card card--soft" style="display:flex; flex-direction:column; gap:10px; border:1px solid var(--ice-border); background:#f4f9fc;">
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
           <strong>❄️ Alerta de descongelación</strong>
-          <span style="font-size:12px;">${permLabel}</span>
+          <span style="font-size:11.5px; font-weight:700; color:${
+            state.settings.defrostCallMeBotEnabled &&
+            state.settings.defrostWhatsAppPhone &&
+            state.settings.defrostCallMeBotApiKey
+              ? 'var(--ok)'
+              : 'var(--text-secondary)'
+          };">
+            ${
+              state.settings.defrostCallMeBotEnabled &&
+              state.settings.defrostWhatsAppPhone &&
+              state.settings.defrostCallMeBotApiKey
+                ? '🟢 WhatsApp auto activo'
+                : '💬 WhatsApp manual'
+            }
+          </span>
         </div>
 
         <div class="form-grid-2">
@@ -160,33 +185,113 @@ export function openSettingsSheet({ store, uiState = {}, deferredInstallPrompt, 
         </div>
 
         <div class="field">
-          <label for="set-defrost-wa">💬 Teléfono WhatsApp para avisos (opcional)</label>
+          <label for="set-defrost-wa">💬 Tu teléfono WhatsApp (ej. 612345678)</label>
           <input
             id="set-defrost-wa"
             class="input"
             type="tel"
             inputmode="tel"
-            placeholder="Vacío = elegir contacto/grupo · Ej. 612345678"
+            placeholder="612345678 (se añade +34 automáticamente)"
             value="${escapeHtml(state.settings.defrostWhatsAppPhone || '')}"
           />
-          <span style="font-size:11.5px; color:var(--text-secondary);">
-            Si pones un número, el botón <strong>💬 WhatsApp</strong> del aviso abrirá directamente ese chat con el mensaje ya escrito.
-          </span>
         </div>
 
-        <label style="display:flex; align-items:center; gap:9px; font-size:13.5px; font-weight:600; cursor:pointer;">
-          <input id="set-defrost-enabled" type="checkbox" ${state.settings.defrostNotificationsEnabled ? 'checked' : ''} style="width:19px; height:19px; accent-color:var(--ice);" />
-          Enviar notificación PWA si mañana hay congelados
+        <div class="field">
+          <label for="set-callmebot-key">🔑 API Key gratuita de CallMeBot (para envío automático)</label>
+          <div style="display:flex; gap:6px;">
+            <input
+              id="set-callmebot-key"
+              class="input"
+              type="text"
+              inputmode="numeric"
+              placeholder="Ej. 1234567"
+              value="${escapeHtml(state.settings.defrostCallMeBotApiKey || '')}"
+              style="flex:1 1 auto; min-height:40px;"
+            />
+            <button type="button" id="btn-save-callmebot" class="btn btn--ok btn--sm" style="min-height:40px;">Guardar</button>
+          </div>
+        </div>
+
+        <label style="display:flex; align-items:center; gap:9px; font-size:13.5px; font-weight:650; cursor:pointer;">
+          <input id="set-callmebot-enabled" type="checkbox" ${state.settings.defrostCallMeBotEnabled ? 'checked' : ''} style="width:19px; height:19px; accent-color:var(--ok);" />
+          Enviar WhatsApp automático a las ${escapeHtml(state.settings.defrostTime || '20:00')} h
         </label>
 
         <div class="btn-row">
-          <button type="button" id="btn-req-notif" class="btn btn--sm btn--soft-ice">🔔 Activar permiso</button>
-          <button type="button" id="btn-test-notif" class="btn btn--sm btn--ice">Probar aviso ahora</button>
+          <button type="button" id="btn-test-wa-auto" class="btn btn--sm btn--ok">🚀 Probar WhatsApp ahora</button>
+          <button type="button" id="btn-copy-apps-script" class="btn btn--sm btn--soft-ice">📋 Copiar script horario</button>
         </div>
 
-        <div class="helper-note" style="background:rgba(255,255,255,0.75);">
-          Sin servidor push externo, los avisos del navegador se comprueban al abrir o mantener activa la PWA a partir de la hora configurada. En iPhone (iOS 16.4+) requiere añadir primero la app a la pantalla de inicio.
-        </div>
+        <details style="font-size:12px; color:var(--text-secondary);">
+          <summary style="cursor:pointer; font-weight:700; color:var(--text-primary);">
+            📖 Cómo activar CallMeBot y envío con la app cerrada (gratis, 2 min)
+          </summary>
+          <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px; padding:10px; border-radius:10px; background:rgba(255,255,255,0.85); line-height:1.5;">
+            <div>
+              <strong>Paso 1 · Conseguir tu API Key de CallMeBot (30 seg):</strong><br/>
+              Abre la web oficial de CallMeBot, guarda su número en tu agenda y envíale por WhatsApp esta frase exacta. En segundos te responderá con tu <code>APIKEY</code>:
+            </div>
+            <div class="btn-row">
+              <a href="${CALLMEBOT_DOCS_URL}" target="_blank" rel="noopener noreferrer" class="ext-link-pill">
+                🌐 Abrir CallMeBot ↗
+              </a>
+              <button type="button" id="btn-copy-callmebot-phrase" class="btn btn--xs btn--soft-ok">
+                📋 Copiar frase exacta
+              </button>
+            </div>
+            <div>
+              <strong>Paso 2 · Que llegue puntual aunque la app esté cerrada:</strong><br/>
+              1. Inicia sesión arriba en <strong>☁️ Sincronización familiar</strong> (puede ser solo en tu móvil).<br/>
+              2. Pulsa <strong>📋 Copiar script horario</strong>, entra en <a href="https://script.google.com" target="_blank" rel="noopener noreferrer">script.google.com ↗</a> → <em>Nuevo proyecto</em> → pega el código.<br/>
+              3. Escribe tu contraseña de MesaViva en <code>FIREBASE_PASSWORD</code>, guarda y ejecuta <strong>una sola vez</strong> <code>activarRelojCada15Min</code>.<br/>
+              <em>Si luego cambias la hora aquí arriba en Ajustes, el script usará automáticamente la nueva hora.</em>
+            </div>
+          </div>
+        </details>
+
+        <details style="font-size:12px; color:var(--text-secondary);">
+          <summary style="cursor:pointer; font-weight:650; color:var(--text-primary);">
+            ➕ Segundo móvil WhatsApp (opcional, ej. pareja)
+          </summary>
+          <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
+            <input
+              id="set-defrost-wa-2"
+              class="input"
+              type="tel"
+              inputmode="tel"
+              placeholder="Teléfono 2 (ej. 699112233)"
+              value="${escapeHtml(state.settings.defrostWhatsAppPhone2 || '')}"
+            />
+            <div style="display:flex; gap:6px;">
+              <input
+                id="set-callmebot-key-2"
+                class="input"
+                type="text"
+                inputmode="numeric"
+                placeholder="API Key CallMeBot del móvil 2"
+                value="${escapeHtml(state.settings.defrostCallMeBotApiKey2 || '')}"
+                style="flex:1 1 auto; min-height:40px;"
+              />
+              <button type="button" id="btn-save-callmebot-2" class="btn btn--soft-ok btn--sm" style="min-height:40px;">Guardar</button>
+            </div>
+          </div>
+        </details>
+
+        <details style="font-size:12px; color:var(--text-secondary);">
+          <summary style="cursor:pointer; font-weight:650; color:var(--text-primary);">
+            🔔 Notificaciones del navegador (opcional · ${permLabel})
+          </summary>
+          <div style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
+            <label style="display:flex; align-items:center; gap:9px; font-size:13px; font-weight:600; color:var(--text-primary); cursor:pointer;">
+              <input id="set-defrost-enabled" type="checkbox" ${state.settings.defrostNotificationsEnabled ? 'checked' : ''} style="width:18px; height:18px; accent-color:var(--ice);" />
+              Enviar también notificación PWA en el móvil
+            </label>
+            <div class="btn-row">
+              <button type="button" id="btn-req-notif" class="btn btn--xs btn--soft-ice">🔔 Activar permiso</button>
+              <button type="button" id="btn-test-notif" class="btn btn--xs btn--ice">Probar notificación</button>
+            </div>
+          </div>
+        </details>
       </section>
 
       <!-- Copia de seguridad JSON -->
@@ -344,24 +449,129 @@ export function openSettingsSheet({ store, uiState = {}, deferredInstallPrompt, 
       openListonicHubSheet(store, uiState);
     });
 
-    // --- Descongelación ---
+    // --- Descongelación (WhatsApp automático CallMeBot + Notificaciones PWA opcionales) ---
     const timeInput = body.querySelector('#set-defrost-time');
     const familyInput = body.querySelector('#set-family-size');
     const waPhoneInput = body.querySelector('#set-defrost-wa');
+    const callMeBotKeyInput = body.querySelector('#set-callmebot-key');
+    const callMeBotEnabledChk = body.querySelector('#set-callmebot-enabled');
+    const waPhone2Input = body.querySelector('#set-defrost-wa-2');
+    const callMeBotKey2Input = body.querySelector('#set-callmebot-key-2');
     const enabledChk = body.querySelector('#set-defrost-enabled');
 
     timeInput.addEventListener('change', () => {
-      store.updateSettings({ defrostTime: timeInput.value || '20:00' });
-      showToast(`Hora de aviso actualizada a las ${timeInput.value}`, 'ice');
+      const nextTime = timeInput.value || '20:00';
+      store.updateSettings({ defrostTime: nextTime });
+      showToast(`Hora de aviso actualizada a las ${nextTime} h`, 'ice');
+      renderBody(body, close);
     });
 
     waPhoneInput.addEventListener('change', () => {
       const cleaned = waPhoneInput.value.trim();
       store.updateSettings({ defrostWhatsAppPhone: cleaned });
       showToast(
-        cleaned ? 'Teléfono de WhatsApp guardado para los avisos' : 'WhatsApp abrirá selector de chat/grupo',
+        cleaned ? 'Teléfono de WhatsApp guardado para los avisos' : 'Teléfono de WhatsApp borrado',
         'ok'
       );
+    });
+
+    body.querySelector('#btn-save-callmebot').addEventListener('click', () => {
+      const phone = waPhoneInput.value.trim();
+      const apiKey = callMeBotKeyInput.value.trim();
+      store.updateSettings({
+        defrostWhatsAppPhone: phone,
+        defrostCallMeBotApiKey: apiKey,
+        defrostCallMeBotEnabled: Boolean(apiKey),
+      });
+      showToast(
+        apiKey
+          ? 'CallMeBot guardado y WhatsApp automático activado'
+          : 'API Key de CallMeBot eliminada',
+        'ok'
+      );
+      renderBody(body, close);
+    });
+
+    callMeBotEnabledChk.addEventListener('change', () => {
+      const phone = waPhoneInput.value.trim();
+      const apiKey = callMeBotKeyInput.value.trim();
+      if (callMeBotEnabledChk.checked && (!phone || !apiKey)) {
+        callMeBotEnabledChk.checked = false;
+        showToast('Introduce tu teléfono y tu API Key de CallMeBot primero', 'warn', 3500);
+        return;
+      }
+      store.updateSettings({
+        defrostWhatsAppPhone: phone,
+        defrostCallMeBotApiKey: apiKey,
+        defrostCallMeBotEnabled: callMeBotEnabledChk.checked,
+      });
+      showToast(
+        callMeBotEnabledChk.checked
+          ? `WhatsApp automático activado para las ${store.getState().settings.defrostTime || '20:00'} h`
+          : 'WhatsApp automático desactivado',
+        'ok'
+      );
+      renderBody(body, close);
+    });
+
+    body.querySelector('#btn-save-callmebot-2').addEventListener('click', () => {
+      const phone2 = waPhone2Input.value.trim();
+      const key2 = callMeBotKey2Input.value.trim();
+      store.updateSettings({
+        defrostWhatsAppPhone2: phone2,
+        defrostCallMeBotApiKey2: key2,
+      });
+      showToast(phone2 && key2 ? 'Segundo móvil WhatsApp guardado' : 'Segundo móvil actualizado', 'ok');
+    });
+
+    body.querySelector('#btn-test-wa-auto').addEventListener('click', async () => {
+      const phone = waPhoneInput.value.trim();
+      const apiKey = callMeBotKeyInput.value.trim();
+      store.updateSettings({
+        defrostWhatsAppPhone: phone,
+        defrostCallMeBotApiKey: apiKey,
+      });
+      const currentState = store.getState();
+      const plan = getTomorrowDefrostPlan(currentState);
+      const msg = buildDefrostWhatsAppMessage(plan);
+      const res = await sendDefrostWhatsAppAuto(msg, currentState.settings, { isTest: true });
+      if (res.ok) {
+        showToast(
+          `WhatsApp enviado a ${res.recipients.join(', ')} (llega en 5–10 seg)`,
+          'ok',
+          4200
+        );
+      } else {
+        showToast(res.reason || 'Configura teléfono y API Key de CallMeBot', 'warn', 3800);
+      }
+    });
+
+    body.querySelector('#btn-copy-callmebot-phrase').addEventListener('click', async () => {
+      try {
+        await copyToClipboard(CALLMEBOT_ACTIVATE_PHRASE);
+        showToast('Frase copiada: pégala y envíasela al contacto de CallMeBot', 'ok', 3800);
+      } catch {
+        showToast(`Envía esta frase: ${CALLMEBOT_ACTIVATE_PHRASE}`, 'warn', 4500);
+      }
+    });
+
+    body.querySelector('#btn-copy-apps-script').addEventListener('click', async () => {
+      const cfg = syncAdapter.getConfig() || {};
+      const code = buildGoogleAppsScriptCode({
+        firebaseApiKey: cfg.apiKey || '',
+        firebaseProjectId: cfg.projectId || 'mesaviva-familia',
+        email: syncInfo.userEmail || '',
+      });
+      try {
+        await copyToClipboard(code);
+        showToast(
+          'Código copiado: pégalo en script.google.com, pon tu contraseña y ejecuta activarRelojCada15Min',
+          'ok',
+          4800
+        );
+      } catch {
+        showToast('No se pudo copiar al portapapeles', 'warn');
+      }
     });
 
     familyInput.addEventListener('change', () => {

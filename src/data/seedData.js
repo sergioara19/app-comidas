@@ -295,6 +295,10 @@ export function createSeedState() {
       defrostTime: '20:00',
       defrostNotificationsEnabled: false,
       defrostWhatsAppPhone: '',
+      defrostCallMeBotApiKey: '',
+      defrostCallMeBotEnabled: false,
+      defrostWhatsAppPhone2: '',
+      defrostCallMeBotApiKey2: '',
       shoppingDays: ['lunes', 'jueves'],
       familySize: 4,
       listonicIncludeQuantities: true,
@@ -366,6 +370,7 @@ export function createSeedState() {
     // Estado diario de descongelación, platos cocinados y compra manual
     defrostDoneByDate: {},
     lastDefrostNotifiedDate: null,
+    lastDefrostWaSentDate: null,
     cookedLog: {},
     shoppingManualItems: [
       { id: 'shop_m1', name: 'Papel de cocina', qty: '1 pack', checked: false, location: 'despensa' },
